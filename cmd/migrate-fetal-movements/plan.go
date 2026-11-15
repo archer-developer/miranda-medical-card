@@ -71,8 +71,9 @@ type planOptions struct {
 
 // movementWord is the candidate filter: every movement note found in the
 // data so far contains a form of "шевел-" (шевеления, шевеление,
-// шевелился, шевелениях...).
-var movementWord = regexp.MustCompile(`(?i)шевел`)
+// шевелился, шевелениях...) — or the one typo seen in production,
+// "шевления".
+var movementWord = regexp.MustCompile(`(?i)шевел|шевлен`)
 
 // allowedWords is every word a migrated text may consist of, besides
 // times and punctuation. Anything else means the note says something more
@@ -82,7 +83,8 @@ var movementWord = regexp.MustCompile(`(?i)шевел`)
 var allowedWords = map[string]bool{
 	"шевеления": true, "шевеление": true, "шевелений": true, "шевелениях": true,
 	"шевелился": true, "шевелилась": true, "шевелится": true,
-	"ребенка": true, "ребенок": true, "малыша": true, "малыш": true,
+	"шевления": true, // a production typo, see movementWord
+	"ребенка":  true, "ребенок": true, "малыша": true, "малыш": true,
 	"в": true, "и": true, "зафиксированы": true,
 	"интенсивные": true, "интенсивное": true, "икота": true,
 	"одиночное": true,
@@ -95,6 +97,15 @@ var noteWords = map[string]string{
 }
 
 var (
+	// parenPattern matches a parenthesised remark — "(слабые)", "(после
+	// кофе с шоколадом)" in the production data. Its text becomes the
+	// note verbatim rather than having to pass allowedWords: a remark in
+	// parentheses qualifies the movements, it doesn't report something
+	// else (a symptom is written as its own sentence, not as an aside).
+	// One containing digits is not a remark: it is left in the text for
+	// the ordinary parse below, so "(21:18, 22:20)" still yields two times
+	// and "(10 раз)" is still refused on its word.
+	parenPattern = regexp.MustCompile(`\(([^()]*)\)`)
 	wordPattern  = regexp.MustCompile(`\p{L}+`)
 	clockPattern = regexp.MustCompile(`\d{1,2}[:.]\d{2}`)
 )
@@ -106,8 +117,19 @@ type clock struct{ hour, minute int }
 // carries, or returns ok=false if it contains anything beyond those (a
 // word outside allowedWords, or an impossible time like "25:70").
 func parseText(raw string) (times []clock, notes []string, ok bool) {
-	normalized := strings.ReplaceAll(strings.ToLower(raw), "ё", "е")
 	seenNote := map[string]bool{}
+	raw = parenPattern.ReplaceAllStringFunc(raw, func(m string) string {
+		remark := strings.TrimSpace(m[1 : len(m)-1])
+		if strings.ContainsAny(remark, "0123456789") {
+			return " " + remark + " "
+		}
+		if remark != "" && !seenNote[strings.ToLower(remark)] {
+			seenNote[strings.ToLower(remark)] = true
+			notes = append(notes, remark)
+		}
+		return " "
+	})
+	normalized := strings.ReplaceAll(strings.ToLower(raw), "ё", "е")
 	for _, w := range wordPattern.FindAllString(normalized, -1) {
 		if !allowedWords[w] {
 			return nil, nil, false
