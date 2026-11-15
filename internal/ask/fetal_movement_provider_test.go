@@ -144,7 +144,7 @@ func TestFetalMovementProvider_GroupByDayListsEmptyDaysToo(t *testing.T) {
 	)
 	content := collectFetal(t, p, "2026-09-25", "2026-09-27", "day")
 	require.Contains(t, content, "записей (эпизодов замеченных шевелений): 3")
-	require.Contains(t, content, "2026-09-25: записей 2, названо шевелений 10 (в 1 записях), макс. перерыв 2 ч 30 мин (09:00 → 11:30), первая 09:00, последняя 11:30")
+	require.Contains(t, content, "2026-09-25: записей 2, названо шевелений 10 (в 1 записи), макс. перерыв 2 ч 30 мин (09:00 → 11:30), первая 09:00, последняя 11:30")
 	require.Contains(t, content, "2026-09-26: записей нет")
 	require.Contains(t, content, "2026-09-27: записей 1, первая 12:00, последняя 12:00")
 }

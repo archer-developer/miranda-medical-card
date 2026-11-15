@@ -14,7 +14,7 @@ import (
 func registerEventTools(server *mcp.Server, pl *pipeline.Pipeline, gate *userGate, logger *slog.Logger) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "medical.log_event",
-		Description: "Records a medical fact the user reported directly in conversation, with no source document (e.g. 'headache, took ibuprofen'). Pass the text exactly as the user said it, without trying to parse it into parts yourself — categorization and medication/dose extraction are done by the service. Not for fetal movements on their own (\"толкается\", \"шевеления в 12:25\") — those go to medical.log_fetal_movements; a symptom reported alongside them still comes here. With subjectId, records into another household member's card — only if they listed the caller in writable_with (e.g. a parent logging a child's temperature).",
+		Description: "Records a medical fact the user reported directly in conversation, with no source document (e.g. 'headache, took ibuprofen'). Pass the text exactly as the user said it, without trying to parse it into parts yourself — categorization and medication/dose extraction are done by the service. Not for fetal movements on their own (\"толкается\", \"шевеления в 12:25\") — those go to medical.log_fetal_movements — nor for a baby's feedings (\"покормила смесью 120\") — those go to medical.log_feeding; a symptom reported alongside either (a rash after a new food, vomiting) still comes here. With subjectId, records into another household member's card — only if they listed the caller in writable_with (e.g. a parent logging a child's temperature).",
 	}, logEventHandler(pl, gate, logger))
 
 	mcp.AddTool(server, &mcp.Tool{

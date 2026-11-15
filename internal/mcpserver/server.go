@@ -55,6 +55,7 @@ func New(pl *pipeline.Pipeline, asker *ask.Asker, users []config.UserConfig, max
 	registerDocumentTools(server, pl, gate, maxFileSizeBytes, publicBaseURL, logger)
 	registerEventTools(server, pl, gate, logger)
 	registerFetalMovementTools(server, pl, gate, config.UserLocations(users), logger)
+	registerFeedingTools(server, pl, gate, config.UserLocations(users), logger)
 	registerAskTool(server, asker, gate, logger)
 	registerProfileTool(server, pl, gate, links, publicBaseURL, logger)
 	registerTimelineTool(server, pl, gate, config.UserLocations(users), logger)

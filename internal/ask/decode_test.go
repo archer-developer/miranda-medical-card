@@ -55,3 +55,12 @@ func TestDecodeKnowledgeRequest_GroupBy(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, req.GroupBy, "omitted groupBy stays empty; the provider treats it as total")
 }
+
+func TestDecodeKnowledgeRequest_FeedingFilters(t *testing.T) {
+	req, err := decodeKnowledgeRequest("feedings", `{"from":"2026-11-10","to":"2026-11-10","type":"breast","breastSide":"right","food":"кабачок","groupBy":"week"}`)
+	require.NoError(t, err)
+	require.Equal(t, "breast", req.FeedingType)
+	require.Equal(t, "right", req.BreastSide)
+	require.Equal(t, "кабачок", req.Food)
+	require.Equal(t, "week", req.GroupBy)
+}

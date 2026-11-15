@@ -219,7 +219,7 @@ medical.complete_medication
 
 ## Journals
 
-Высокочастотные однородные записи, которые пользователь вносит сам — сейчас шевеления плода. Поля
+Высокочастотные однородные записи, которые пользователь вносит сам — шевеления плода и кормления ребёнка. Поля
 приходят готовыми, без LLM-обработки, мимо Timeline; итоги считает только `medical.ask` — см.
 `11-journals.md`.
 
@@ -229,6 +229,12 @@ medical.log_fetal_movements
 medical.list_fetal_movements
 
 medical.delete_fetal_movements
+
+medical.log_feeding
+
+medical.list_feedings
+
+medical.delete_feeding
 ```
 
 ---
@@ -364,7 +370,7 @@ string, необязательный, по умолчанию равен userId
 
 Идентификатор пользователя, чьи данные требуется получить, если он отличается от `userId`. Используется, когда один член семьи спрашивает о данных другого — например, родитель спрашивает про здоровье ребёнка.
 
-Поддерживается Tools для чтения агрегированных данных — `medical.ask`, `medical.profile`, `medical.timeline`, `medical.planned_actions`, `medical.list_documents`, `medical.list_fetal_movements` — и, отдельно, Tools записи `medical.log_event`, `medical.log_fetal_movements` (см. ниже «Запись в чужую карту»). Не поддерживается у `medical.upload_document`, `medical.reprocess_document`, `medical.decline_planned_action`, `medical.complete_planned_action`, `medical.resolve_diagnosis`, `medical.start_medication`, `medical.complete_medication`.
+Поддерживается Tools для чтения агрегированных данных — `medical.ask`, `medical.profile`, `medical.timeline`, `medical.planned_actions`, `medical.list_documents`, `medical.list_fetal_movements`, `medical.list_feedings` — и, отдельно, Tools записи `medical.log_event`, `medical.log_fetal_movements`, `medical.log_feeding` (см. ниже «Запись в чужую карту»). Не поддерживается у `medical.upload_document`, `medical.reprocess_document`, `medical.decline_planned_action`, `medical.complete_planned_action`, `medical.resolve_diagnosis`, `medical.start_medication`, `medical.complete_medication`.
 
 `shared_with` никогда не даёт права изменять, удалять или добавлять чужие данные — только читать.
 
@@ -374,8 +380,8 @@ string, необязательный, по умолчанию равен userId
 его `shared_with`, см. `../domain/02-user.md` §4, `../adr/011-journals.md` §3) — например, родитель
 записывает симптом ребёнка, партнёр — шевеления. С ним:
 
-- `medical.log_event` и `medical.log_fetal_movements` принимают `subjectId` и пишут в его карту;
-- `medical.delete_event` и `medical.delete_fetal_movements` находят запись и в картах, где `userId`
+- `medical.log_event`, `medical.log_fetal_movements` и `medical.log_feeding` принимают `subjectId` и пишут в его карту;
+- `medical.delete_event`, `medical.delete_fetal_movements` и `medical.delete_feeding` находят запись и в картах, где `userId`
   есть в `writable_with` (владелец определяется по самой записи, как у ресурсных Tools ниже).
 
 Отказ выглядит так же, как отсутствие пользователя/записи. Автор записи журнала сохраняется в
@@ -481,6 +487,9 @@ string, необязательный, по умолчанию равен userId
 | `medical.log_fetal_movements` | Запись шевелений плода в журнал |
 | `medical.list_fetal_movements` | Показ записей журнала шевелений за период (без итогов) |
 | `medical.delete_fetal_movements` | Удаление записи журнала шевелений |
+| `medical.log_feeding` | Запись кормлений ребёнка в журнал |
+| `medical.list_feedings` | Показ записей журнала кормлений за период (без итогов) |
+| `medical.delete_feeding` | Удаление записи журнала кормлений |
 | `medical.decline_planned_action` | Отмена пункта плана по тексту пользователя |
 | `medical.complete_planned_action` | Отметка пункта плана выполненным по тексту пользователя |
 | `medical.resolve_diagnosis` | Подтверждение разрешения диагноза по тексту пользователя |
@@ -510,4 +519,4 @@ string, необязательный, по умолчанию равен userId
 - **08-planned-actions.md** — получение и отмена/завершение предстоящих медицинских действий.
 - **09-diagnoses.md** — подтверждение разрешения диагноза.
 - **10-medications.md** — подтверждение завершения курса препарата.
-- **11-journals.md** — журналы (шевеления плода): запись, показ, удаление.
+- **11-journals.md** — журналы (шевеления плода, кормления ребёнка): запись, показ, удаление.

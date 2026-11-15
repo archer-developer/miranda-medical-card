@@ -106,6 +106,30 @@ func toolParameters(providerName string) map[string]any {
 				"description": "\"total\" (default) — one summary for the whole period; \"day\" — the summary plus one line per day (max 93 days), for comparing days.",
 			},
 		}, []string{"from", "to"})
+	case "feedings":
+		return objectSchema(map[string]any{
+			"from": dateProperty("First day of the period, in the child's local calendar."),
+			"to":   dateProperty("Last day of the period (inclusive), in the child's local calendar. For \"today\" pass today's date as both from and to."),
+			"type": map[string]any{
+				"type":        "string",
+				"enum":        []string{"breast", "expressed_milk", "formula", "water", "solids"},
+				"description": "Only this feeding type. Omit for every type.",
+			},
+			"breastSide": map[string]any{
+				"type":        "string",
+				"enum":        []string{"left", "right"},
+				"description": "Only breast feedings that used this side (a feeding on both sides counts for each).",
+			},
+			"food": map[string]any{
+				"type":        "string",
+				"description": "Only solids feedings containing this food, e.g. \"кабачок\".",
+			},
+			"groupBy": map[string]any{
+				"type":        "string",
+				"enum":        []string{"total", "day", "week"},
+				"description": "\"total\" (default) — one summary; \"day\" (max 93 days) or \"week\" — plus one line per day/week, for comparing them.",
+			},
+		}, []string{"from", "to"})
 	case "embeddings":
 		return objectSchema(map[string]any{
 			"searchQuery": map[string]any{
@@ -153,6 +177,9 @@ type toolCallArgs struct {
 	Parameter     string `json:"parameter"`
 	SearchQuery   string `json:"searchQuery"`
 	GroupBy       string `json:"groupBy"`
+	FeedingType   string `json:"type"`
+	BreastSide    string `json:"breastSide"`
+	Food          string `json:"food"`
 }
 
 // decodeKnowledgeRequest parses a tool call's raw JSON arguments into a
@@ -177,6 +204,9 @@ func decodeKnowledgeRequest(providerName, argsJSON string) (KnowledgeRequest, er
 		Parameter:     args.Parameter,
 		Limit:         args.Limit,
 		GroupBy:       args.GroupBy,
+		FeedingType:   args.FeedingType,
+		BreastSide:    args.BreastSide,
+		Food:          args.Food,
 	}
 	if args.From != "" {
 		t, err := time.Parse(toolDateLayout, args.From)

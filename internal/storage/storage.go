@@ -407,6 +407,41 @@ CREATE TABLE IF NOT EXISTS journal_fetal_movements (
     logged_at      INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_journal_fetal_movements_user_occurred ON journal_fetal_movements(user_id, occurred_at);
+
+-- journal_feeding is one feeding session of a baby (docs/adr/011-journals.md
+-- §5). The unit of every amount is fixed by its column name, never stored
+-- alongside it: minutes for the breast, ml for bottles (ready formula, not
+-- powder), grams for solids — so totals never need unit conversion.
+-- Nullable amounts mean "not stated", never 0.
+CREATE TABLE IF NOT EXISTS journal_feeding (
+    id            TEXT PRIMARY KEY,
+    user_id       TEXT NOT NULL,
+    logged_by     TEXT NOT NULL,
+    type          TEXT NOT NULL,
+    started_at    INTEGER NOT NULL,
+    ended_at      INTEGER,
+    breast_side   TEXT NOT NULL DEFAULT '',
+    left_minutes  INTEGER,
+    right_minutes INTEGER,
+    eaten_ml      INTEGER,
+    offered_ml    INTEGER,
+    formula_name  TEXT NOT NULL DEFAULT '',
+    note          TEXT NOT NULL DEFAULT '',
+    logged_at     INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_journal_feeding_user_started ON journal_feeding(user_id, started_at);
+
+-- journal_feeding_foods holds a solids feeding's foods — a separate table so
+-- one meal of several foods stays one feeding when counting feedings, while
+-- grams still add up per food.
+CREATE TABLE IF NOT EXISTS journal_feeding_foods (
+    feeding_id TEXT NOT NULL REFERENCES journal_feeding(id) ON DELETE CASCADE,
+    position   INTEGER NOT NULL,
+    food       TEXT NOT NULL,
+    eaten_g    INTEGER,
+    first_time INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (feeding_id, position)
+);
 `
 
 // schemaMigrations holds changes applied after schema's initial CREATE

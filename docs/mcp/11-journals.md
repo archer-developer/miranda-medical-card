@@ -11,6 +11,7 @@
 > - 01-overview.md
 > - 04-medical.md
 > - 07-events.md
+> - ../domain/15-feeding.md
 > - ../domain/16-fetal-movement.md
 > - ../adr/011-journals.md
 
@@ -19,15 +20,15 @@
 # 1. Назначение
 
 Журналы — высокочастотные однородные записи, которые пользователь вносит сам: десятки в сутки, одна и
-та же форма, числа вместо текста (см. `../adr/011-journals.md` §2). Сейчас журнал один — шевеления плода
-(`../domain/16-fetal-movement.md`).
+та же форма, числа вместо текста (см. `../adr/011-journals.md` §2). Журналов два: шевеления плода
+(`../domain/16-fetal-movement.md`, §2–4) и кормления ребёнка (`../domain/15-feeding.md`, §8–10).
 
 В отличие от `medical.log_event` (`07-events.md`):
 
 - поля приходят готовыми — сервис не вызывает LLM, а только проверяет их;
 - записи не попадают в Timeline, FTS и Embeddings — `medical.timeline` их не показывает;
 - **итоги по журналу (сколько, перерывы, сравнения дней) считает только `medical.ask`** через Knowledge
-  Provider `fetal_movements`. `list_*` показывает одну страницу записей без итогов.
+  Providers `fetal_movements` и `feedings`. `list_*` показывает одну страницу записей без итогов.
 
 Последнее правило — не исключение из `01-overview.md` §2, а его прямое следствие: считать самому можно
 то, что пришло целиком одним ответом. Timeline за период приходит целиком; журнал — по определению нет.
@@ -132,8 +133,8 @@
 
 | Действие | Кому разрешено |
 |---|---|
-| `log_fetal_movements`, `delete_fetal_movements` | владельцу и тем, кто в его `writable_with` |
-| `list_fetal_movements`, итоги через `medical.ask` | владельцу и тем, кто в его `shared_with` |
+| `log_*`, `delete_*` (оба журнала) | владельцу и тем, кто в его `writable_with` |
+| `list_*`, итоги через `medical.ask` | владельцу и тем, кто в его `shared_with` |
 
 `writable_with` всегда подмножество `shared_with` (`../domain/02-user.md` §4).
 
@@ -144,7 +145,8 @@
 | Код | Описание |
 |------|----------|
 | `USER_NOT_FOUND` | Неизвестный пользователь или нет доступа к `subjectId` |
-| `INVALID_FETAL_MOVEMENTS` | Некорректные поля: время в будущем или в неизвестном формате, `count`/`windowMinutes` вне диапазона, пустой `entries`, нет `from`/`to` |
+| `INVALID_FETAL_MOVEMENTS` | Некорректные поля шевелений: время в будущем или в неизвестном формате, `count`/`windowMinutes` вне диапазона, пустой `entries`, нет `from`/`to` |
+| `INVALID_FEEDING` | Некорректные поля кормления: неизвестный `type`, поле не своего типа, нет `breastSide`/`foods`, значение вне диапазона, `offeredMl < eatenMl`, время в будущем |
 | `STORAGE_ERROR` | Ошибка хранения |
 
 ---
@@ -163,4 +165,83 @@
 
 "почти не шевелится с утра, болит живот"
   → medical.log_event (симптом), вопрос — medical.ask
+```
+
+---
+
+# 8. Tool: medical.log_feeding
+
+Записывает одно или несколько кормлений. Обычно вызывается родителем с `subjectId` ребёнка.
+
+## Параметры
+
+| Поле | Тип | Обязательно | Описание |
+|------|-----|-------------|----------|
+| `userId` | string | ✅ | Кто записывает. |
+| `subjectId` | string | ❌ | Чей журнал — обычно ребёнок. Требует `writable_with`. |
+| `entries` | array | ✅ | 1–20 кормлений, по одному на каждое кормление из сообщения («в 6 грудь, в 9 смесь 120» — два). |
+
+Поля кормления (`entries[]`) — по типу, единица задана именем поля (`../domain/15-feeding.md` §2–3):
+
+| Поле | Тип | Для `type` | Описание |
+|------|-----|------------|----------|
+| `type` | enum | ✅ | `breast` \| `expressed_milk` \| `formula` \| `water` \| `solids` |
+| `startedAt`, `endedAt` | string | все | Местное время `YYYY-MM-DDTHH:MM` (в часовом поясе ребёнка) или RFC 3339 со смещением; названное пользователем время, а не время сообщения. По умолчанию `startedAt` — момент вызова. |
+| `breastSide` | enum | `breast` (обязательно) | `left` \| `right` \| `both` |
+| `leftMinutes`, `rightMinutes` | integer | `breast` | Минуты, только если названы. |
+| `eatenMl` | integer | `expressed_milk`, `formula`, `water` | Выпито, мл; `0` — не стал пить. Смесь — готовая, не мерные ложки. |
+| `offeredMl` | integer | `expressed_milk`, `formula` | Было в бутылочке, мл. |
+| `formulaName` | string | `formula` | Название смеси. |
+| `foods` | array | `solids` (≥1) | `{food, eatenG?, firstTime?}` — продукт в именительном падеже единственного числа, граммы, «впервые». |
+| `note` | string | все | Остальное, в т.ч. количество в других единицах («3 ложки», «3 унции») — поле количества тогда пустое. |
+
+Поле не своего типа — ошибка `INVALID_FEEDING`, не молча отброшенное значение. Дробные числа
+отклоняются схемой. Все записи проверяются до записи первой.
+
+## Ответ
+
+```json
+{
+  "entries": [
+    {"feedingId": "feed_...", "type": "breast", "startedAt": "2026-11-10 06:00", "breastSide": "both", "leftMinutes": 10, "rightMinutes": 12, "loggedBy": "mom"},
+    {"feedingId": "feed_...", "type": "formula", "startedAt": "2026-11-10 09:00", "eatenMl": 90, "offeredMl": 120, "formulaName": "Nutrilon 1", "loggedBy": "mom", "duplicate": true}
+  ]
+}
+```
+
+`duplicate: true` — такое же кормление (минута, тип, количества, продукты) уже было записано, например
+вторым родителем; повторно оно не сохраняется.
+
+---
+
+# 9. Tool: medical.list_feedings
+
+Как `medical.list_fetal_movements` (§3): `userId`, `subjectId` (требует `shared_with`), `from`, `to`
+(местные даты ребёнка, обязательны), `type` (необязательный фильтр), `limit` (50 по умолчанию, максимум
+200). Ответ — `{"entries": [...], "truncated": bool}` в форме ответа §8, новые первыми, без итогов.
+
+---
+
+# 10. Tool: medical.delete_feeding
+
+`userId`, `feedingId` → `{"deleted": bool}`. Удалить может владелец карты или тот, кто в её
+`writable_with` — любой из родителей, независимо от того, кто записал. Идемпотентен.
+
+---
+
+# 11. Типичный сценарий кормлений
+
+```text
+"в 6 покормила грудью обе стороны по 10 минут, в 9 смесь 120, съел 90"
+  → medical.log_feeding(subjectId: kid, entries: [{type: breast, breastSide: both, leftMinutes: 10, rightMinutes: 10, ...},
+                                                   {type: formula, offeredMl: 120, eatenMl: 90, ...}])
+
+"дали 3 ложки кабачка, первый раз"
+  → medical.log_feeding(entries: [{type: solids, foods: [{food: "кабачок", firstTime: true}], note: "3 ложки"}])
+
+"сколько смеси за неделю?" / "сколько раз из правой груди за месяц?"
+  → medical.ask → провайдер feedings
+
+"после кабачка сыпь на щеках"
+  → medical.log_event(subjectId: kid) — симптом, не журнал
 ```

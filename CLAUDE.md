@@ -95,8 +95,9 @@ as.
   seam (engine.go), the `claude_code` engine and its loopback "Medical MCP" (claude_code_engine.go), the
   Knowledge Provider abstraction
   (`Provider`/`Registry`/`KnowledgeChunk`/`KnowledgeRequest`, provider.go) and its ~10 concrete
-  implementations (providers.go, search_providers.go, fetal_movement_provider.go — the one journal
-  provider, which returns finished totals rather than records, see docs/adr/011-journals.md §7),
+  implementations (providers.go, search_providers.go, and the journal providers
+  fetal_movement_provider.go/feeding_provider.go, which return finished totals rather than records —
+  see docs/adr/011-journals.md §7),
   per-provider `llm.ToolDef` schema construction
   (tools.go), the merged system prompt including the clinical-safety answer rules (prompt.go), session
   persistence (session.go, on top of `internal/storage`), and per-turn anomaly detection (anomaly.go,

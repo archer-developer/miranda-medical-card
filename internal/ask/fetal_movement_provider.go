@@ -156,7 +156,7 @@ func writeFetalMovementSummary(b *strings.Builder, entries []storage.FetalMoveme
 	// number — otherwise "названо шевелений: 0" would read as "zero
 	// movements" rather than "nobody counted".
 	if withCount > 0 {
-		fmt.Fprintf(b, "\n- названо шевелений: %d (в %d записях из %d; записи без числа в эту сумму не входят)", stated, withCount, len(entries))
+		fmt.Fprintf(b, "\n- названо шевелений: %d (в %s из %d; записи без числа в эту сумму не входят)", stated, inEntries(withCount), len(entries))
 	}
 	if len(windows) > 0 {
 		fmt.Fprintf(b, "\n- окна подсчёта: %s", strings.Join(windows, "; "))
@@ -195,7 +195,7 @@ func fetalMovementDayLine(entries []storage.FetalMovement, loc *time.Location) s
 		}
 	}
 	if withCount > 0 {
-		line += fmt.Sprintf(", названо шевелений %d (в %d записях)", stated, withCount)
+		line += fmt.Sprintf(", названо шевелений %d (в %s)", stated, inEntries(withCount))
 	}
 	if gap, from, to, ok := longestGap(entries); ok {
 		line += fmt.Sprintf(", макс. перерыв %s (%s → %s)", formatGap(gap), from.In(loc).Format("15:04"), to.In(loc).Format("15:04"))
