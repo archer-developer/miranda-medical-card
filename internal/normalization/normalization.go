@@ -241,7 +241,25 @@ type VitalSign struct {
 	Value      float64
 	Unit       string
 	MeasuredAt *time.Time
+	// SourceType is VitalSignSourceDocument (DocumentID set, from Structured
+	// Extraction) or VitalSignSourceSelfReported (DocumentID empty, LoggedBy
+	// set, from medical.log_vital_signs — docs/adr/012-self-reported-vital-signs.md).
+	// Empty is read as document, so everything Normalize builds keeps
+	// working unchanged.
+	SourceType string
+	LoggedBy   string
+	Note       string
 }
+
+// VitalSign source types.
+const (
+	VitalSignSourceDocument     = "document"
+	VitalSignSourceSelfReported = "self_reported"
+)
+
+// IsSelfReported reports whether v was entered by a user rather than
+// extracted from a document.
+func (v VitalSign) IsSelfReported() bool { return v.SourceType == VitalSignSourceSelfReported }
 
 // PlannedAction mirrors docs/domain/14-planned-action.md — a future medical
 // action (repeat test, vaccination, follow-up visit) recommended in a

@@ -638,6 +638,11 @@ func (p *ProfileProvider) Collect(ctx context.Context, req KnowledgeRequest) ([]
 			if v.DocumentTitle != "" {
 				line += fmt.Sprintf(" [%s]", v.DocumentTitle)
 			}
+			if v.SelfReported {
+				// Attributed as the user's own record, like every other
+				// self-reported fact (docs/domain/12-self-reported-events.md §6).
+				line += " [запись пользователя]"
+			}
 			lines = append(lines, line)
 		}
 		chunks = append(chunks, KnowledgeChunk{Source: "profile", Title: "Последние жизненные показатели", Content: joinLines("Последние жизненные показатели:", lines), Confidence: 1.0})

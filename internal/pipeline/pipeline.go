@@ -751,6 +751,28 @@ func (p *Pipeline) rebuildProfile(ctx context.Context, userID string) error {
 	return p.profileStore.Replace(ctx, built)
 }
 
+// rebuildProfileKeepingNutrition is rebuildProfile for a change that can't
+// affect Nutrition Guidance — a self-reported vital sign
+// (docs/adr/012-self-reported-vital-signs.md §7): nutrition.Input has no
+// vital signs, so regenerating it would be an LLM call with an identical
+// input. The stored guidance is carried over instead.
+func (p *Pipeline) rebuildProfileKeepingNutrition(ctx context.Context, userID string) error {
+	built, err := p.profileBuilder.Build(ctx, userID)
+	if err != nil {
+		return err
+	}
+	stored, ok, err := p.profileStore.Get(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if ok {
+		built.NutritionGuidance = stored.NutritionGuidance
+	} else {
+		built.NutritionGuidance = p.nutritionGuidance(ctx, userID, built)
+	}
+	return p.profileStore.Replace(ctx, built)
+}
+
 // nutritionGuidance produces the NutritionGuidance to store on this rebuild
 // of userID's Profile — built is the just-computed Profile (not yet
 // persisted), used for its ActiveDiagnoses (already a superset of

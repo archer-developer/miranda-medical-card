@@ -19,6 +19,7 @@
 > - 09-diagnoses.md
 > - 10-medications.md
 > - 11-journals.md
+> - 12-vital-signs.md
 
 ---
 
@@ -239,6 +240,21 @@ medical.delete_feeding
 
 ---
 
+## Vital Signs
+
+Самостоятельно введённые витальные показатели (вес, рост, температура, пульс, давление) — вместе с
+показателями из документов, в профиле и Timeline; динамику считает `medical.ask` — см. `12-vital-signs.md`.
+
+```
+medical.log_vital_signs
+
+medical.list_vital_signs
+
+medical.delete_vital_sign
+```
+
+---
+
 ## Medical Intelligence
 
 Интеллектуальные возможности сервиса.
@@ -370,7 +386,7 @@ string, необязательный, по умолчанию равен userId
 
 Идентификатор пользователя, чьи данные требуется получить, если он отличается от `userId`. Используется, когда один член семьи спрашивает о данных другого — например, родитель спрашивает про здоровье ребёнка.
 
-Поддерживается Tools для чтения агрегированных данных — `medical.ask`, `medical.profile`, `medical.timeline`, `medical.planned_actions`, `medical.list_documents`, `medical.list_fetal_movements`, `medical.list_feedings` — и, отдельно, Tools записи `medical.log_event`, `medical.log_fetal_movements`, `medical.log_feeding` (см. ниже «Запись в чужую карту»). Не поддерживается у `medical.upload_document`, `medical.reprocess_document`, `medical.decline_planned_action`, `medical.complete_planned_action`, `medical.resolve_diagnosis`, `medical.start_medication`, `medical.complete_medication`.
+Поддерживается Tools для чтения агрегированных данных — `medical.ask`, `medical.profile`, `medical.timeline`, `medical.planned_actions`, `medical.list_documents`, `medical.list_fetal_movements`, `medical.list_feedings`, `medical.list_vital_signs` — и, отдельно, Tools записи `medical.log_event`, `medical.log_fetal_movements`, `medical.log_feeding`, `medical.log_vital_signs` (см. ниже «Запись в чужую карту»). Не поддерживается у `medical.upload_document`, `medical.reprocess_document`, `medical.decline_planned_action`, `medical.complete_planned_action`, `medical.resolve_diagnosis`, `medical.start_medication`, `medical.complete_medication`.
 
 `shared_with` никогда не даёт права изменять, удалять или добавлять чужие данные — только читать.
 
@@ -380,8 +396,8 @@ string, необязательный, по умолчанию равен userId
 его `shared_with`, см. `../domain/02-user.md` §4, `../adr/011-journals.md` §3) — например, родитель
 записывает симптом ребёнка, партнёр — шевеления. С ним:
 
-- `medical.log_event`, `medical.log_fetal_movements` и `medical.log_feeding` принимают `subjectId` и пишут в его карту;
-- `medical.delete_event`, `medical.delete_fetal_movements` и `medical.delete_feeding` находят запись и в картах, где `userId`
+- `medical.log_event`, `medical.log_fetal_movements`, `medical.log_feeding` и `medical.log_vital_signs` принимают `subjectId` и пишут в его карту;
+- `medical.delete_event`, `medical.delete_fetal_movements`, `medical.delete_feeding` и `medical.delete_vital_sign` находят запись и в картах, где `userId`
   есть в `writable_with` (владелец определяется по самой записи, как у ресурсных Tools ниже).
 
 Отказ выглядит так же, как отсутствие пользователя/записи. Автор записи журнала сохраняется в
@@ -490,6 +506,9 @@ string, необязательный, по умолчанию равен userId
 | `medical.log_feeding` | Запись кормлений ребёнка в журнал |
 | `medical.list_feedings` | Показ записей журнала кормлений за период (без итогов) |
 | `medical.delete_feeding` | Удаление записи журнала кормлений |
+| `medical.log_vital_signs` | Запись самостоятельно измеренных показателей (вес, рост, температура, пульс, давление) |
+| `medical.list_vital_signs` | История измерений из документов и записей пользователя |
+| `medical.delete_vital_sign` | Удаление самостоятельно введённого измерения |
 | `medical.decline_planned_action` | Отмена пункта плана по тексту пользователя |
 | `medical.complete_planned_action` | Отметка пункта плана выполненным по тексту пользователя |
 | `medical.resolve_diagnosis` | Подтверждение разрешения диагноза по тексту пользователя |
@@ -520,3 +539,4 @@ string, необязательный, по умолчанию равен userId
 - **09-diagnoses.md** — подтверждение разрешения диагноза.
 - **10-medications.md** — подтверждение завершения курса препарата.
 - **11-journals.md** — журналы (шевеления плода, кормления ребёнка): запись, показ, удаление.
+- **12-vital-signs.md** — самостоятельно введённые витальные показатели и их история.

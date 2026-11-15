@@ -50,7 +50,10 @@
 |------|-----|-------------|----------|
 | `id` | string (`vital_...`) | ✅ | Идентификатор. |
 | `userId` | string | ✅ | Владелец. |
-| `documentId` | string | ✅ | Документ-источник. |
+| `documentId` | string | ❌ | Документ-источник; пусто у самостоятельно введённого показателя. |
+| `sourceType` | enum (`document`, `self_reported`) | ✅ | Откуда показатель: Structured Extraction документа или `medical.log_vital_signs` (`../adr/012-self-reported-vital-signs.md`). |
+| `loggedBy` | string | ❌ | Только `self_reported`: кто записал (владелец или кто-то из его `writable_with`). |
+| `note` | text | ❌ | Только `self_reported`: контекст словами пользователя. |
 | `type` | enum (`blood_pressure`, `weight`, `height`, `pulse`, `temperature`) | ✅ | Тип показателя. |
 | `bloodPressure` | `BloodPressure` (VO) | ❌ | Заполнено только при `type == blood_pressure`. |
 | `value` | number | ❌ | Числовое значение для всех типов, кроме `blood_pressure` (там используется `bloodPressure` — систолическое/диастолическое давление не одно число). |
@@ -59,13 +62,22 @@
 
 ## Timeline
 
-Порождает `TimelineEvent{type: "vital_sign"}`.
+Порождает `TimelineEvent{type: "vital_sign"}` — у самостоятельно введённого показателя с
+`sourceEntityType: self_reported_vital_sign`.
+
+## Самостоятельно введённые показатели
+
+Пишутся через `medical.log_vital_signs` (`../mcp/12-vital-signs.md`) в той же таблице, с пустым
+`documentId`: вес хранится в кг (вызывающий передаёт `weightG` или `weightKg` — в той единице, что
+назвал пользователь, пересчёт делает сервер), рост в см, температура в °C, пульс в уд/мин. Каждое
+измерение — отдельная запись: история измерений хранится, история правок — нет (исправление — удаление
+и новая запись). Удалить можно только самостоятельно введённый показатель.
 
 ---
 
 # 4. Общие инварианты
 
-- Обе сущности принадлежат ровно одному документу; повторная обработка документа полностью заменяет набор `LabResult`/`VitalSign` для этого `documentId`.
+- `LabResult` и `VitalSign` из документа принадлежат ровно одному документу; повторная обработка документа полностью заменяет набор `LabResult`/`VitalSign` для этого `documentId` и не затрагивает самостоятельно введённые `VitalSign`.
 - Один показатель, напечатанный под несколькими заголовками-образцами, — это несколько отдельных `LabResult` (по одному на заголовок, с заполненным `specimen`), а не дубликаты: Extraction не должен ни склеивать их, ни отбрасывать. Строка с подпунктами («Бактериальная флора | палочковая: … / кокковая: …») даёт по одному `LabResult` на подпункт, метка подпункта остаётся в `indicatorName` после двоеточия.
 - Показатель без числового **и** описательного значения (например "анализ не завершён") не создаёт сущность — Extraction обязан иметь название показателя и хотя бы одно из `value`/`qualitativeValue`, иначе факт не считается извлечённым. Показатель с нечисловым результатом (например группа крови `A(II) Rh+`, результат теста `положительно`/`отрицательно`) создаёт сущность через `qualitativeValue` — тот же принцип, что у `InstrumentalFinding` (`13-instrumental-finding.md` §2), см. `11-value-objects.md` §3.
 - `LabValue.referenceRange`, если известен из документа, сохраняется как указано в документе — сервис не подставляет собственные референсные диапазоны в v1 (это отмечено как возможное будущее расширение через LOINC, см. `../architecture/04-search.md` §24).
@@ -84,7 +96,9 @@
 
 ```text
 LatestByIndicator(userId string) (map[string]LabResult, error)   // используется ProfileBuilder
-LatestByType(userId string) (map[string]VitalSign, error)        // используется ProfileBuilder
+LatestByType(userId string) (map[string]VitalSign, error)        // используется ProfileBuilder; оба источника
+Get(id, userId string) (VitalSign, error)                        // VitalSign
+Remove(id, userId string) error                                  // VitalSign: только self_reported
 HistoryByIndicator(userId, indicatorName string) ([]LabResult, error) // используется Lab Provider, см. ../architecture/04-search.md §7
 ```
 

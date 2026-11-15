@@ -982,6 +982,7 @@ func runAsk(args []string, cfg config.Config, store *storage.Store, logger *slog
 		ask.NewSelfReportedEventProvider(timelineRepo, config.UserLocations(cfg.Users)),
 		ask.NewFetalMovementProvider(storage.NewFetalMovementRepository(store), config.UserLocations(cfg.Users)),
 		ask.NewFeedingProvider(storage.NewFeedingRepository(store), config.UserLocations(cfg.Users)),
+		ask.NewVitalSignProvider(storage.NewVitalSignRepository(store), storage.NewDocumentRepository(store), config.UserLocations(cfg.Users)),
 		ask.NewMedicationProvider(storage.NewMedicationRepository(store)),
 		ask.NewDiagnosisProvider(storage.NewDiagnosisRepository(store)),
 		ask.NewLabProvider(storage.NewLabResultRepository(store)),

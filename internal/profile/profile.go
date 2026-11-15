@@ -149,6 +149,11 @@ type VitalSignSummary struct {
 	Unit          string
 	MeasuredAt    *time.Time
 	DocumentTitle string
+	// SelfReported marks a measurement a user entered
+	// (docs/adr/012-self-reported-vital-signs.md) — DocumentTitle is then
+	// empty and LoggedBy says who.
+	SelfReported bool
+	LoggedBy     string
 }
 
 // MedicationRepository is the narrow slice of storage.MedicationRepository
@@ -581,6 +586,7 @@ func (b *Builder) toVitalSignSummaries(ctx context.Context, userID string, lates
 		result = append(result, VitalSignSummary{
 			Type: v.Type, Systolic: v.Systolic, Diastolic: v.Diastolic,
 			Value: v.Value, Unit: v.Unit, MeasuredAt: v.MeasuredAt, DocumentTitle: title,
+			SelfReported: v.IsSelfReported(), LoggedBy: v.LoggedBy,
 		})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Type < result[j].Type })

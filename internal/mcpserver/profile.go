@@ -171,6 +171,11 @@ type VitalSignSummaryOutput struct {
 	Value          string `json:"value"`
 	Date           string `json:"date,omitempty"`
 	DocumentSource string `json:"documentSource,omitempty"`
+	// Source is "self_reported" for a measurement a user entered
+	// (docs/adr/012-self-reported-vital-signs.md §7) — there is no
+	// DocumentSource for it then. Omitted for document-derived ones.
+	Source   string `json:"source,omitempty"`
+	LoggedBy string `json:"loggedBy,omitempty"`
 }
 
 // NutritionNoteOutput mirrors profile.NutritionNote — see
@@ -326,6 +331,9 @@ func toProfileOutput(p profile.Profile) ProfileOutput {
 			value = fmt.Sprintf("%g/%g", v.Systolic, v.Diastolic)
 		}
 		out.LatestVitalSigns[i] = VitalSignSummaryOutput{Name: v.Type, Value: value, Date: formatOptionalDate(v.MeasuredAt), DocumentSource: v.DocumentTitle}
+		if v.SelfReported {
+			out.LatestVitalSigns[i].Source, out.LatestVitalSigns[i].LoggedBy = "self_reported", v.LoggedBy
+		}
 	}
 	out.NutritionGuidance = toNutritionGuidanceOutput(p.NutritionGuidance)
 	return out

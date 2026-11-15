@@ -60,12 +60,16 @@ type KnowledgeRequest struct {
 	// GroupBy selects the breakdown of a journal provider's totals
 	// (FetalMovementProvider: "total" or "day"); empty means "total".
 	GroupBy string
-	// FeedingType/BreastSide/Food narrow FeedingProvider: one feeding type,
-	// breast feedings using one side ("both" counts for either), solids
-	// containing a food (case-insensitive substring).
-	FeedingType string
-	BreastSide  string
-	Food        string
+	// Type is the one kind a typed provider is asked about: a feeding type
+	// for FeedingProvider, a vital sign type for VitalSignProvider. One
+	// field for both, since both tools call the argument "type" and
+	// toolCallArgs decodes every tool's arguments into one struct.
+	Type string
+	// BreastSide/Food narrow FeedingProvider: breast feedings using one
+	// side ("both" counts for either), solids containing a food
+	// (case-insensitive substring).
+	BreastSide string
+	Food       string
 }
 
 // ProviderMetadata mirrors docs/architecture/03-knowledge-providers.md §9 —

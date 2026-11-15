@@ -151,6 +151,7 @@ func TestServer_ListsAllRegisteredTools(t *testing.T) {
 		"medical.ask", "medical.profile", "medical.timeline", "medical.planned_actions",
 		"medical.log_fetal_movements", "medical.list_fetal_movements", "medical.delete_fetal_movements",
 		"medical.log_feeding", "medical.list_feedings", "medical.delete_feeding",
+		"medical.log_vital_signs", "medical.list_vital_signs", "medical.delete_vital_sign",
 	} {
 		require.True(t, names[want], "expected tool %s to be registered", want)
 	}

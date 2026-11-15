@@ -19,7 +19,7 @@ var allProviderNames = []string{
 	"medications", "diagnoses", "procedures", "profile",
 	"lab_results", "instrumental_findings",
 	"documents", "embeddings",
-	"fetal_movements", "feedings",
+	"fetal_movements", "feedings", "vital_signs",
 }
 
 func registryOfAllProviders() *ask.Registry {
@@ -155,4 +155,18 @@ func TestToolDefsForRegistry_FeedingsRequiresFromAndTo(t *testing.T) {
 	for _, p := range []string{"type", "breastSide", "food", "groupBy"} {
 		require.Contains(t, props, p)
 	}
+}
+
+func TestToolDefsForRegistry_VitalSignsRequiresType(t *testing.T) {
+	registry := registryOfAllProviders()
+	fake := &recordingChatProvider{text: "no lookup needed"}
+	sessions := ask.NewSessionStore(nil)
+	asker := ask.NewAsker(fake, registry, sessions, testProviderTimeout, 20, 8, nil)
+
+	_, err := asker.Ask(context.Background(), "alex", "alex", "", "irrelevant question")
+	require.NoError(t, err)
+
+	tool := toolByName(t, fake.lastReq.Tools, "vital_signs")
+	required, _ := tool.Parameters["required"].([]string)
+	require.Equal(t, []string{"type"}, required, "a history is always of one vital sign; the period is optional")
 }

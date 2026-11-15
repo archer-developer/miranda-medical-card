@@ -41,7 +41,7 @@ var feedingTypeLabels = map[string]string{
 //     sum, so a partial total is never presented as the whole.
 //
 // Reads From/To (required, re-anchored to the subject's local days like
-// FetalMovementProvider), FeedingType, BreastSide, Food and GroupBy
+// FetalMovementProvider), Type, BreastSide, Food and GroupBy
 // ("total", "day", "week").
 type FeedingProvider struct {
 	repo      storage.FeedingRepository
@@ -119,7 +119,7 @@ func (p *FeedingProvider) Collect(ctx context.Context, req KnowledgeRequest) ([]
 	if req.From == nil || req.To == nil {
 		return nil, fmt.Errorf("ask: feeding provider: both from and to are required")
 	}
-	filter := feedingFilter{feedingType: req.FeedingType, breastSide: req.BreastSide, food: strings.ToLower(strings.TrimSpace(req.Food))}
+	filter := feedingFilter{feedingType: req.Type, breastSide: req.BreastSide, food: strings.ToLower(strings.TrimSpace(req.Food))}
 	if filter.feedingType != "" && feedingTypeLabels[filter.feedingType] == "" {
 		return nil, fmt.Errorf("ask: feeding provider: unknown type %q (want one of %s)", filter.feedingType, strings.Join(storage.FeedingTypes, ", "))
 	}

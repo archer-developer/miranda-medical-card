@@ -130,6 +130,16 @@ func toolParameters(providerName string) map[string]any {
 				"description": "\"total\" (default) — one summary; \"day\" (max 93 days) or \"week\" — plus one line per day/week, for comparing them.",
 			},
 		}, []string{"from", "to"})
+	case "vital_signs":
+		return objectSchema(map[string]any{
+			"type": map[string]any{
+				"type":        "string",
+				"enum":        []string{"weight", "height", "temperature", "pulse", "blood_pressure"},
+				"description": "Which vital sign — the history is always of one.",
+			},
+			"from": dateProperty("Only measurements on or after this day (the person's local calendar). Omit for the whole history."),
+			"to":   dateProperty("Only measurements on or before this day (inclusive). Omit for up to now."),
+		}, []string{"type"})
 	case "embeddings":
 		return objectSchema(map[string]any{
 			"searchQuery": map[string]any{
@@ -177,7 +187,7 @@ type toolCallArgs struct {
 	Parameter     string `json:"parameter"`
 	SearchQuery   string `json:"searchQuery"`
 	GroupBy       string `json:"groupBy"`
-	FeedingType   string `json:"type"`
+	Type          string `json:"type"`
 	BreastSide    string `json:"breastSide"`
 	Food          string `json:"food"`
 }
@@ -204,7 +214,7 @@ func decodeKnowledgeRequest(providerName, argsJSON string) (KnowledgeRequest, er
 		Parameter:     args.Parameter,
 		Limit:         args.Limit,
 		GroupBy:       args.GroupBy,
-		FeedingType:   args.FeedingType,
+		Type:          args.Type,
 		BreastSide:    args.BreastSide,
 		Food:          args.Food,
 	}

@@ -332,7 +332,12 @@ CREATE TABLE IF NOT EXISTS vital_signs (
     diastolic   REAL NOT NULL DEFAULT 0,
     value       REAL NOT NULL DEFAULT 0,
     unit        TEXT NOT NULL DEFAULT '',
-    measured_at INTEGER
+    measured_at INTEGER,
+    -- source_type: 'document' (document_id set) or 'self_reported'
+    -- (document_id empty, logged_by set) — docs/adr/012-self-reported-vital-signs.md.
+    source_type TEXT NOT NULL DEFAULT 'document',
+    logged_by   TEXT NOT NULL DEFAULT '',
+    note        TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_vital_signs_user_id     ON vital_signs(user_id);
 CREATE INDEX IF NOT EXISTS idx_vital_signs_document_id ON vital_signs(document_id);
@@ -458,6 +463,9 @@ var schemaMigrations = []string{
 	`ALTER TABLE diagnoses ADD COLUMN expected_resolution_to INTEGER`,
 	`ALTER TABLE diagnoses ADD COLUMN status_reasoning TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE diagnoses ADD COLUMN actual_resolution_at INTEGER`,
+	`ALTER TABLE vital_signs ADD COLUMN source_type TEXT NOT NULL DEFAULT 'document'`,
+	`ALTER TABLE vital_signs ADD COLUMN logged_by TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE vital_signs ADD COLUMN note TEXT NOT NULL DEFAULT ''`,
 }
 
 // Store is the shared SQLite connection every entity's repository is built

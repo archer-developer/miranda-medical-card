@@ -157,10 +157,10 @@ func TestFeedingProvider_RejectsBadRequests(t *testing.T) {
 		want string
 	}{
 		"missing to":             {ask.KnowledgeRequest{From: dateArg("2026-11-10", false)}, "both from and to are required"},
-		"unknown type":           {ask.KnowledgeRequest{From: dateArg("2026-11-10", false), To: dateArg("2026-11-10", true), FeedingType: "juice"}, "unknown type"},
+		"unknown type":           {ask.KnowledgeRequest{From: dateArg("2026-11-10", false), To: dateArg("2026-11-10", true), Type: "juice"}, "unknown type"},
 		"side both":              {ask.KnowledgeRequest{From: dateArg("2026-11-10", false), To: dateArg("2026-11-10", true), BreastSide: "both"}, "breastSide must be left or right"},
-		"side with formula type": {ask.KnowledgeRequest{From: dateArg("2026-11-10", false), To: dateArg("2026-11-10", true), BreastSide: "left", FeedingType: "formula"}, "only applies to type breast"},
-		"food with water type":   {ask.KnowledgeRequest{From: dateArg("2026-11-10", false), To: dateArg("2026-11-10", true), Food: "кабачок", FeedingType: "water"}, "only applies to type solids"},
+		"side with formula type": {ask.KnowledgeRequest{From: dateArg("2026-11-10", false), To: dateArg("2026-11-10", true), BreastSide: "left", Type: "formula"}, "only applies to type breast"},
+		"food with water type":   {ask.KnowledgeRequest{From: dateArg("2026-11-10", false), To: dateArg("2026-11-10", true), Food: "кабачок", Type: "water"}, "only applies to type solids"},
 		"bad groupBy":            {ask.KnowledgeRequest{From: dateArg("2026-11-10", false), To: dateArg("2026-11-10", true), GroupBy: "month"}, "unknown groupBy"},
 		"day range too long":     {ask.KnowledgeRequest{From: dateArg("2026-01-01", false), To: dateArg("2026-12-31", true), GroupBy: "day"}, "at most 93 days"},
 		"to before from":         {ask.KnowledgeRequest{From: dateArg("2026-11-11", false), To: dateArg("2026-11-10", true)}, "is before from"},

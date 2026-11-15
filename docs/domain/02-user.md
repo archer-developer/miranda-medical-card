@@ -65,8 +65,9 @@ User не хранится в SQLite.
 `writableWith` (`writable_with` в YAML) — allowlist на запись: пользователь `B` из `A.writableWith` может
 добавлять и удалять записи в карте `A` через `medical.log_event`, `medical.delete_event`,
 `medical.log_fetal_movements`, `medical.delete_fetal_movements`, `medical.log_feeding`,
-`medical.delete_feeding` (с `subjectId: A` для записи). Типичные случаи — родитель ведёт карту ребёнка
-(кормления, симптомы), партнёр записывает шевеления. Остальные Tools записи
+`medical.delete_feeding`, `medical.log_vital_signs`, `medical.delete_vital_sign` (с `subjectId: A` для
+записи). Типичные случаи — родитель ведёт карту ребёнка
+(кормления, вес, симптомы), партнёр записывает шевеления. Остальные Tools записи
 (`medical.upload_document` и др.) по-прежнему требуют точного совпадения владельца.
 
 Каждый id из `writableWith` обязан присутствовать и в `sharedWith` — иначе конфигурация отклоняется при

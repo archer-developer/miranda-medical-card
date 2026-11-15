@@ -47,6 +47,21 @@ var vitalSignLabels = map[string]string{
 	"temperature":    "Температура",
 }
 
+// VitalSignText is a vital sign's TimelineEvent title and summary ("Вес",
+// "Вес: 3.52 kg") — shared by Build (document-derived) and the Pipeline's
+// self-reported vital signs (docs/adr/012-self-reported-vital-signs.md), so
+// both read the same in the timeline.
+func VitalSignText(v normalization.VitalSign) (title, summary string) {
+	title = vitalSignLabels[v.Type]
+	if title == "" {
+		title = v.Type
+	}
+	if v.Type == "blood_pressure" {
+		return title, fmt.Sprintf("%s: %g/%g mmHg", title, v.Systolic, v.Diastolic)
+	}
+	return title, fmt.Sprintf("%s: %g %s", title, v.Value, v.Unit)
+}
+
 // Build returns the TimelineEvent set for one document's just-normalized
 // entities — the full replacement set a caller should pass to
 // TimelineRepository after first calling RemoveByDocument, mirroring the
@@ -161,16 +176,7 @@ func Build(userID, documentID, documentTitle string, documentDate *time.Time, no
 		if !ok {
 			continue
 		}
-		title := vitalSignLabels[v.Type]
-		if title == "" {
-			title = v.Type
-		}
-		var summary string
-		if v.Type == "blood_pressure" {
-			summary = fmt.Sprintf("%s: %g/%g mmHg", title, v.Systolic, v.Diastolic)
-		} else {
-			summary = fmt.Sprintf("%s: %g %s", title, v.Value, v.Unit)
-		}
+		title, summary := VitalSignText(v)
 		events = append(events, Event{
 			ID: nextID(), UserID: userID, Date: date, Type: "vital_sign",
 			Title: title, Summary: summary, DocumentID: documentID,
