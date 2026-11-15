@@ -21,7 +21,9 @@ func registerAskTool(server *mcp.Server, asker *ask.Asker, gate *userGate, logge
 			"root-cause search, or cross-referencing data from multiple sources. Use it whenever answering needs medical judgment — " +
 			"whether a value or trend is normal, what it means, possible causes, what to do — and relay its answer to the user " +
 			"verbatim: the caller must not interpret medical data itself. Merely showing, listing or counting records, or finding the " +
-			"latest one, needs no judgment — medical.timeline/medical.profile return that data directly.",
+			"latest one, needs no judgment — medical.timeline/medical.profile return that data directly. The exception is journals " +
+			"(fetal movements): their totals — how many, gaps, averages, comparisons between days — always come from here, since " +
+			"medical.list_fetal_movements only shows one page of entries and adding them up yourself would miss the rest.",
 	}, askHandler(asker, gate, logger))
 }
 

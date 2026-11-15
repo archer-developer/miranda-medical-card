@@ -82,16 +82,22 @@ as.
   Services as the MCP server (`internal/pipeline.Pipeline`, `internal/ask.Asker`), never
   `internal/storage` directly. Shipped alongside the service binary by `scripts/deploy.sh` for one-off
   ops against the live database.
-- **`cmd/extract-test`, `cmd/renormalize-labs`** — throwaway/one-off tools, not part of production
-  wiring and not shipped by `scripts/deploy.sh` — each says so in its own doc comment. `extract-test` is
-  a harness for validating the Structured Extraction prompt against real documents outside the real
-  Pipeline; `renormalize-labs` is a standalone migration that re-derives `LabResult.IndicatorName` for
-  rows persisted before `internal/normalization/indicator_aliases.go` existed.
+- **`cmd/extract-test`, `cmd/renormalize-labs`, `cmd/migrate-fetal-movements`** — throwaway/one-off
+  tools, not part of production wiring and not shipped by `scripts/deploy.sh` — each says so in its own
+  doc comment. `extract-test` is a harness for validating the Structured Extraction prompt against real
+  documents outside the real Pipeline; `renormalize-labs` is a standalone migration that re-derives
+  `LabResult.IndicatorName` for rows persisted before `internal/normalization/indicator_aliases.go`
+  existed; `migrate-fetal-movements` moves fetal-movement notes logged via `medical.log_event` out of
+  `self_reported_events`/Timeline/FTS/Embeddings into `journal_fetal_movements`
+  (docs/adr/011-journals.md §8) — dry run by default, `--apply` backs up first and writes in one
+  transaction.
 - **`internal/ask`** — the Agent Loop: `Asker`/`Ask` + `mirandaEngine` (agent_loop.go), the `engine`
   seam (engine.go), the `claude_code` engine and its loopback "Medical MCP" (claude_code_engine.go), the
   Knowledge Provider abstraction
   (`Provider`/`Registry`/`KnowledgeChunk`/`KnowledgeRequest`, provider.go) and its ~10 concrete
-  implementations (providers.go, search_providers.go), per-provider `llm.ToolDef` schema construction
+  implementations (providers.go, search_providers.go, fetal_movement_provider.go — the one journal
+  provider, which returns finished totals rather than records, see docs/adr/011-journals.md §7),
+  per-provider `llm.ToolDef` schema construction
   (tools.go), the merged system prompt including the clinical-safety answer rules (prompt.go), session
   persistence (session.go, on top of `internal/storage`), and per-turn anomaly detection (anomaly.go,
   `SetAnomalyConfig` — see "Reviewing `logs/anomalies/`" below).
@@ -112,7 +118,8 @@ as.
 - **`internal/mcpserver`** — MCP tool registration/handlers on `github.com/modelcontextprotocol/go-sdk/mcp`.
   Each tool: typed `XxxInput`/`XxxOutput` structs with `json`+`jsonschema:"..."` tags, a handler
   registered via `mcp.AddTool`. `userGate` (users.go) is the single source of truth for `userId`/
-  `subjectId` sharing rules. Every handler except `medical.ask`/`medical.download_file` leaves
+  `subjectId` sharing rules — `shared_with` for reads, `writable_with` (always a subset of it) for the
+  few write tools that accept `subjectId` (docs/adr/011-journals.md §3). Every handler except `medical.ask`/`medical.download_file` leaves
   `mcp.CallToolResult.Content` nil so the SDK mirrors the full `StructuredContent` into it — see
   `server_test.go`'s `requireContentMirrorsStructured` for why that invariant matters (Miranda's relay
   only reads `Content`, never `StructuredContent`).

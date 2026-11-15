@@ -57,6 +57,9 @@ type KnowledgeRequest struct {
 	// From/To bound TimelineProvider and, where relevant, others.
 	From, To *time.Time
 	Limit    int
+	// GroupBy selects the breakdown of a journal provider's totals
+	// (FetalMovementProvider: "total" or "day"); empty means "total".
+	GroupBy string
 }
 
 // ProviderMetadata mirrors docs/architecture/03-knowledge-providers.md §9 —

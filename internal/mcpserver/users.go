@@ -17,14 +17,24 @@ type userGate struct {
 	// check (see resolveOwnedResource) doesn't rescan every user on every
 	// call.
 	sharedFrom map[string][]string
+	// writableFrom is sharedFrom's write counterpart: writableFrom[requesterID]
+	// lists every ownerID whose writable_with names requesterID.
+	writableFrom map[string][]string
 }
 
 func newUserGate(users []config.UserConfig) *userGate {
-	g := &userGate{users: make(map[string]config.UserConfig, len(users)), sharedFrom: make(map[string][]string)}
+	g := &userGate{
+		users:        make(map[string]config.UserConfig, len(users)),
+		sharedFrom:   make(map[string][]string),
+		writableFrom: make(map[string][]string),
+	}
 	for _, u := range users {
 		g.users[u.ID] = u
 		for _, sharedWithID := range u.SharedWith {
 			g.sharedFrom[sharedWithID] = append(g.sharedFrom[sharedWithID], u.ID)
+		}
+		for _, writerID := range u.WritableWith {
+			g.writableFrom[writerID] = append(g.writableFrom[writerID], u.ID)
 		}
 	}
 	return g
@@ -67,6 +77,33 @@ func (g *userGate) resolveSubject(userID, subjectID string) (string, error) {
 		return "", mcpError(codeUserNotFound, "unknown userId %q", subjectID)
 	}
 	return subjectID, nil
+}
+
+// resolveWritableSubject is resolveSubject for write tools
+// (docs/adr/011-journals.md §3): subjectId defaults to userID; if
+// different, userID must appear in subjectID's writable_with. shared_with
+// alone is never enough — read access doesn't grant write access. A
+// refusal is indistinguishable from subjectID not existing, as with reads.
+func (g *userGate) resolveWritableSubject(userID, subjectID string) (string, error) {
+	if err := g.requireUser(userID); err != nil {
+		return "", err
+	}
+	subjectID = strings.TrimSpace(subjectID)
+	if subjectID == "" || subjectID == userID {
+		return userID, nil
+	}
+	subject, ok := g.users[subjectID]
+	if !ok || !contains(subject.WritableWith, userID) {
+		return "", mcpError(codeUserNotFound, "unknown userId %q", subjectID)
+	}
+	return subjectID, nil
+}
+
+// resolveWritableOwnersToTry is resolveOwnersToTry for a resource-scoped
+// write (medical.delete_event, medical.delete_fetal_movements): the
+// requester itself first, then every owner whose writable_with names it.
+func (g *userGate) resolveWritableOwnersToTry(requesterID string) []string {
+	return append([]string{requesterID}, g.writableFrom[requesterID]...)
 }
 
 // resolveOwnersToTry returns, in order, every userID a resource-scoped read

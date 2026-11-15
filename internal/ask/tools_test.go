@@ -19,6 +19,7 @@ var allProviderNames = []string{
 	"medications", "diagnoses", "procedures", "profile",
 	"lab_results", "instrumental_findings",
 	"documents", "embeddings",
+	"fetal_movements",
 }
 
 func registryOfAllProviders() *ask.Registry {
@@ -119,4 +120,21 @@ func TestToolDefsForRegistry_NoParameterProvidersHaveNoRequiredFields(t *testing
 		_, hasRequired := tool.Parameters["required"]
 		require.False(t, hasRequired, "%s must not require any parameter", name)
 	}
+}
+
+func TestToolDefsForRegistry_FetalMovementsRequiresFromAndTo(t *testing.T) {
+	registry := registryOfAllProviders()
+	fake := &recordingChatProvider{text: "no lookup needed"}
+	sessions := ask.NewSessionStore(nil)
+	asker := ask.NewAsker(fake, registry, sessions, testProviderTimeout, 20, 8, nil)
+
+	_, err := asker.Ask(context.Background(), "alex", "alex", "", "irrelevant question")
+	require.NoError(t, err)
+
+	tool := toolByName(t, fake.lastReq.Tools, "fetal_movements")
+	required, _ := tool.Parameters["required"].([]string)
+	require.ElementsMatch(t, []string{"from", "to"}, required,
+		"a journal total is always over an explicit period — an unbounded call is never what a counting question means")
+	props, _ := tool.Parameters["properties"].(map[string]any)
+	require.Contains(t, props, "groupBy")
 }

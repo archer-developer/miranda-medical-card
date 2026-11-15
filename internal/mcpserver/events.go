@@ -14,12 +14,12 @@ import (
 func registerEventTools(server *mcp.Server, pl *pipeline.Pipeline, gate *userGate, logger *slog.Logger) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "medical.log_event",
-		Description: "Records a medical fact the user reported directly in conversation, with no source document (e.g. 'headache, took ibuprofen'). Pass the text exactly as the user said it, without trying to parse it into parts yourself — categorization and medication/dose extraction are done by the service.",
+		Description: "Records a medical fact the user reported directly in conversation, with no source document (e.g. 'headache, took ibuprofen'). Pass the text exactly as the user said it, without trying to parse it into parts yourself — categorization and medication/dose extraction are done by the service. Not for fetal movements on their own (\"толкается\", \"шевеления в 12:25\") — those go to medical.log_fetal_movements; a symptom reported alongside them still comes here. With subjectId, records into another household member's card — only if they listed the caller in writable_with (e.g. a parent logging a child's temperature).",
 	}, logEventHandler(pl, gate, logger))
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "medical.delete_event",
-		Description: "Deletes a self-reported event (and its associated Timeline entries). Idempotent: calling it again, or for someone else's/a nonexistent eventId, both return {\"deleted\": false} rather than an error.",
+		Description: "Deletes a self-reported event (and its associated Timeline entries) — the caller's own, or one in the card of a household member who listed the caller in writable_with. Idempotent: calling it again, or for someone else's/a nonexistent eventId, both return {\"deleted\": false} rather than an error.",
 	}, deleteEventHandler(pl, gate, logger))
 }
 
@@ -27,6 +27,7 @@ func registerEventTools(server *mcp.Server, pl *pipeline.Pipeline, gate *userGat
 
 type LogEventInput struct {
 	UserID     string `json:"userId" jsonschema:"User identifier."`
+	SubjectID  string `json:"subjectId,omitempty" jsonschema:"Whose card to record into, if not the caller's own — that household member's user_id (e.g. \"kid\"), never a display name. Requires the caller to be in their writable_with. Omit for the caller's own card."`
 	Text       string `json:"text" jsonschema:"The event's text in natural language, exactly as the user reported it."`
 	OccurredAt string `json:"occurredAt,omitempty" jsonschema:"When the event happened (RFC 3339, with offset). Must not be in the future. Defaults to the time of the call — omit it for something happening now."`
 }
@@ -64,7 +65,10 @@ const maxOccurredAtSkew = time.Hour
 
 func logEventHandler(pl *pipeline.Pipeline, gate *userGate, logger *slog.Logger) mcp.ToolHandlerFor[LogEventInput, LogEventOutput] {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in LogEventInput) (*mcp.CallToolResult, LogEventOutput, error) {
-		if err := gate.requireUser(in.UserID); err != nil {
+		// writable_with, not shared_with: read access never grants write
+		// access (docs/adr/011-journals.md §3).
+		subjectID, err := gate.resolveWritableSubject(in.UserID, in.SubjectID)
+		if err != nil {
 			return nil, LogEventOutput{}, err
 		}
 		if strings.TrimSpace(in.Text) == "" {
@@ -89,9 +93,9 @@ func logEventHandler(pl *pipeline.Pipeline, gate *userGate, logger *slog.Logger)
 			occurredAt = &t
 		}
 
-		result, err := pl.LogEvent(ctx, in.UserID, in.Text, occurredAt)
+		result, err := pl.LogEvent(ctx, subjectID, in.Text, occurredAt)
 		if err != nil {
-			logger.Error("log_event failed", "userId", in.UserID, "error", err)
+			logger.Error("log_event failed", "userId", in.UserID, "subjectId", subjectID, "error", err)
 			return nil, LogEventOutput{}, mcpError(codeStorageError, "%v", err)
 		}
 
@@ -108,7 +112,7 @@ func logEventHandler(pl *pipeline.Pipeline, gate *userGate, logger *slog.Logger)
 				DueDateFrom: formatOptionalDate(result.PlannedAction.DueDateFrom), DueDateTo: formatOptionalDate(result.PlannedAction.DueDateTo),
 			}
 		}
-		logger.Info("log_event", "userId", in.UserID, "eventId", out.EventID, "category", out.Category)
+		logger.Info("log_event", "userId", in.UserID, "subjectId", subjectID, "eventId", out.EventID, "category", out.Category)
 		// Content deliberately left nil so the MCP SDK serializes the full
 		// out (category, medicationIntake, timelineEventIds) as Content
 		// instead of a hand-built "Logged. eventId: ..." summary that would
@@ -139,10 +143,20 @@ func deleteEventHandler(pl *pipeline.Pipeline, gate *userGate, logger *slog.Logg
 			return nil, DeleteEventOutput{}, mcpError(codeInvalidEvent, "eventId is required")
 		}
 
-		deleted, err := pl.DeleteEvent(ctx, in.UserID, in.EventID)
-		if err != nil {
-			logger.Error("delete_event failed", "userId", in.UserID, "eventId", in.EventID, "error", err)
-			return nil, DeleteEventOutput{}, mcpError(codeStorageError, "%v", err)
+		// The caller's own card first, then every card whose writable_with
+		// names it — DeleteEvent is owner-scoped and reports (false, nil)
+		// for an event it doesn't own, so trying in order is safe.
+		deleted := false
+		for _, owner := range gate.resolveWritableOwnersToTry(strings.TrimSpace(in.UserID)) {
+			ok, err := pl.DeleteEvent(ctx, owner, in.EventID)
+			if err != nil {
+				logger.Error("delete_event failed", "userId", in.UserID, "ownerId", owner, "eventId", in.EventID, "error", err)
+				return nil, DeleteEventOutput{}, mcpError(codeStorageError, "%v", err)
+			}
+			if ok {
+				deleted = true
+				break
+			}
 		}
 
 		logger.Info("delete_event", "userId", in.UserID, "eventId", in.EventID, "deleted", deleted)

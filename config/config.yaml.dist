@@ -191,7 +191,9 @@
 #   - id: "kid"
 #     display_name: "Kid"
 #     birth_date: "2020-01-01"
-#     shared_with: ["alex"]  # parents can read the kid's data
+#     shared_with: ["alex"]    # parents can read the kid's data
+#     writable_with: ["alex"]  # ...and add/delete entries in it (journals, self-reported events) via subjectId;
+#                              # every id here must also be in shared_with, see docs/adr/011-journals.md §3
 #     encryption: false
 
 logging:

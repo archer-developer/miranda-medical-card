@@ -389,6 +389,24 @@ CREATE TABLE IF NOT EXISTS ephemeral_links (
     expires_at   INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ephemeral_links_expires_at ON ephemeral_links(expires_at);
+
+-- journal_* tables back high-frequency, homogeneous journals
+-- (docs/adr/011-journals.md) — deliberately outside timeline_events/FTS/
+-- embeddings, and sharing one prefix so they're easy to find together.
+-- journal_fetal_movements belongs to the pregnant user's own card (a fetus
+-- has no User of its own); count/window_minutes are NULL when not stated —
+-- a bare "шевеления ребенка" is one noticed episode, not one kick.
+CREATE TABLE IF NOT EXISTS journal_fetal_movements (
+    id             TEXT PRIMARY KEY,
+    user_id        TEXT NOT NULL,
+    logged_by      TEXT NOT NULL,
+    occurred_at    INTEGER NOT NULL,
+    count          INTEGER,
+    window_minutes INTEGER,
+    note           TEXT NOT NULL DEFAULT '',
+    logged_at      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_journal_fetal_movements_user_occurred ON journal_fetal_movements(user_id, occurred_at);
 `
 
 // schemaMigrations holds changes applied after schema's initial CREATE

@@ -18,6 +18,7 @@
 > - 08-planned-actions.md
 > - 09-diagnoses.md
 > - 10-medications.md
+> - 11-journals.md
 
 ---
 
@@ -216,6 +217,22 @@ medical.complete_medication
 
 ---
 
+## Journals
+
+Высокочастотные однородные записи, которые пользователь вносит сам — сейчас шевеления плода. Поля
+приходят готовыми, без LLM-обработки, мимо Timeline; итоги считает только `medical.ask` — см.
+`11-journals.md`.
+
+```
+medical.log_fetal_movements
+
+medical.list_fetal_movements
+
+medical.delete_fetal_movements
+```
+
+---
+
 ## Medical Intelligence
 
 Интеллектуальные возможности сервиса.
@@ -337,7 +354,7 @@ string
 
 Идентификатор пользователя, от имени которого выполняется вызов (тот, о ком идёт речь в текущем диалоге с Miranda).
 
-## subjectId (только у Tools для чтения)
+## subjectId
 
 Тип:
 
@@ -347,7 +364,22 @@ string, необязательный, по умолчанию равен userId
 
 Идентификатор пользователя, чьи данные требуется получить, если он отличается от `userId`. Используется, когда один член семьи спрашивает о данных другого — например, родитель спрашивает про здоровье ребёнка.
 
-Поддерживается только Tools для чтения агрегированных данных: `medical.ask`, `medical.profile`, `medical.timeline`, `medical.planned_actions`, `medical.list_documents`. Не поддерживается у `medical.upload_document`, `medical.reprocess_document`, `medical.log_event`, `medical.delete_event`, `medical.decline_planned_action`, `medical.complete_planned_action`, `medical.resolve_diagnosis`, `medical.start_medication`, `medical.complete_medication` — совместный доступ никогда не даёт права изменять, удалять или добавлять чужие данные.
+Поддерживается Tools для чтения агрегированных данных — `medical.ask`, `medical.profile`, `medical.timeline`, `medical.planned_actions`, `medical.list_documents`, `medical.list_fetal_movements` — и, отдельно, Tools записи `medical.log_event`, `medical.log_fetal_movements` (см. ниже «Запись в чужую карту»). Не поддерживается у `medical.upload_document`, `medical.reprocess_document`, `medical.decline_planned_action`, `medical.complete_planned_action`, `medical.resolve_diagnosis`, `medical.start_medication`, `medical.complete_medication`.
+
+`shared_with` никогда не даёт права изменять, удалять или добавлять чужие данные — только читать.
+
+### Запись в чужую карту (`writable_with`)
+
+Право записи даёт отдельный список `writable_with` в конфигурации владельца карты (всегда подмножество
+его `shared_with`, см. `../domain/02-user.md` §4, `../adr/011-journals.md` §3) — например, родитель
+записывает симптом ребёнка, партнёр — шевеления. С ним:
+
+- `medical.log_event` и `medical.log_fetal_movements` принимают `subjectId` и пишут в его карту;
+- `medical.delete_event` и `medical.delete_fetal_movements` находят запись и в картах, где `userId`
+  есть в `writable_with` (владелец определяется по самой записи, как у ресурсных Tools ниже).
+
+Отказ выглядит так же, как отсутствие пользователя/записи. Автор записи журнала сохраняется в
+`loggedBy`.
 
 Если `subjectId` отличается от `userId`, сервис проверяет, что пользователь `subjectId` явно разрешил доступ (`shared_with` в своей конфигурации, см. `../architecture/01-overview.md` §4). Если доступ не разрешён, сервис отвечает так же, как если бы `subjectId` не существовал (`USER_NOT_FOUND`) — не раскрывая, что пользователь существует, но доступ запрещён.
 
@@ -446,6 +478,9 @@ string, необязательный, по умолчанию равен userId
 | `medical.get_document` | Получение информации о документе |
 | `medical.log_event` | Фиксация самостоятельно сообщённого медицинского события |
 | `medical.delete_event` | Удаление самостоятельно зафиксированного события |
+| `medical.log_fetal_movements` | Запись шевелений плода в журнал |
+| `medical.list_fetal_movements` | Показ записей журнала шевелений за период (без итогов) |
+| `medical.delete_fetal_movements` | Удаление записи журнала шевелений |
 | `medical.decline_planned_action` | Отмена пункта плана по тексту пользователя |
 | `medical.complete_planned_action` | Отметка пункта плана выполненным по тексту пользователя |
 | `medical.resolve_diagnosis` | Подтверждение разрешения диагноза по тексту пользователя |
@@ -475,3 +510,4 @@ string, необязательный, по умолчанию равен userId
 - **08-planned-actions.md** — получение и отмена/завершение предстоящих медицинских действий.
 - **09-diagnoses.md** — подтверждение разрешения диагноза.
 - **10-medications.md** — подтверждение завершения курса препарата.
+- **11-journals.md** — журналы (шевеления плода): запись, показ, удаление.

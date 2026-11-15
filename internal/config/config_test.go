@@ -458,3 +458,32 @@ llm:
 	_, err := config.Load(path)
 	require.NoError(t, err)
 }
+
+func TestLoad_WritableWithParsedWhenAlsoShared(t *testing.T) {
+	path := writeYAML(t, `
+users:
+  - id: alex
+  - id: kid
+    shared_with: [alex]
+    writable_with: [alex]
+`)
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	require.Equal(t, []string{"alex"}, cfg.Users[1].WritableWith)
+}
+
+// TestLoad_WritableWithRequiresSharedWith: write access must never grant
+// read access implicitly — shared_with alone has to answer "who can see
+// this card" (docs/adr/011-journals.md §3).
+func TestLoad_WritableWithRequiresSharedWith(t *testing.T) {
+	path := writeYAML(t, `
+users:
+  - id: alex
+  - id: kid
+    writable_with: [alex]
+`)
+	_, err := config.Load(path)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "writable_with")
+	require.Contains(t, err.Error(), "shared_with")
+}

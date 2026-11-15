@@ -46,6 +46,14 @@ type UserConfig struct {
 	// this user's data via subjectId (see docs/domain/02-user.md §4). Empty
 	// by default — visible only to the owner.
 	SharedWith []string `yaml:"shared_with"`
+	// WritableWith is the write counterpart of SharedWith: other users' ids
+	// allowed to add (and delete) entries in this user's card via subjectId
+	// — journals and self-reported events (docs/adr/011-journals.md §3),
+	// e.g. a parent logging a baby's feedings, a partner logging fetal
+	// movements. Every id here must also be in SharedWith (validate()
+	// enforces it): write access never silently grants read access, so
+	// SharedWith alone always answers "who can see this card".
+	WritableWith []string `yaml:"writable_with"`
 	// Encryption enables AES-256-GCM encryption of this user's sensitive
 	// text fields (see docs/architecture/06-storage.md §14). Mutually
 	// exclusive with a non-empty SharedWith — see validate().
@@ -667,6 +675,17 @@ func (c Config) validate() error {
 			}
 		}
 	}
+	// writable_with must be a subset of the same user's shared_with — see
+	// UserConfig.WritableWith. That also makes it unknown-id-safe (checked
+	// just above) and encryption-safe (shared_with already excludes
+	// encryption) without repeating either check here.
+	for i, u := range c.Users {
+		for _, writerID := range u.WritableWith {
+			if !contains(u.SharedWith, writerID) {
+				return fmt.Errorf("config: users[%d] (%s): writable_with lists %q, which must also be in shared_with — write access never implies read access", i, u.ID, writerID)
+			}
+		}
+	}
 	if c.Backup.Enabled {
 		if c.Backup.Dir == "" {
 			return fmt.Errorf("config: backup.dir must not be empty when backup.enabled is true")
@@ -698,4 +717,13 @@ func UserLocations(users []UserConfig) map[string]*time.Location {
 		locs[u.ID] = loc
 	}
 	return locs
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }

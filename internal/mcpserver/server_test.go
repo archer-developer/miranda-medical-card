@@ -149,6 +149,7 @@ func TestServer_ListsAllRegisteredTools(t *testing.T) {
 		"medical.upload_document", "medical.reprocess_document", "medical.list_documents", "medical.get_document",
 		"medical.log_event", "medical.delete_event", "medical.decline_planned_action", "medical.complete_planned_action", "medical.resolve_diagnosis",
 		"medical.ask", "medical.profile", "medical.timeline", "medical.planned_actions",
+		"medical.log_fetal_movements", "medical.list_fetal_movements", "medical.delete_fetal_movements",
 	} {
 		require.True(t, names[want], "expected tool %s to be registered", want)
 	}
@@ -470,6 +471,45 @@ func TestServer_LogEventThenDeleteEvent(t *testing.T) {
 	deleteOut := requireContentMirrorsStructured[struct {
 		Deleted bool `json:"deleted"`
 	}](t, deleteResult)
+	require.True(t, deleteOut.Deleted)
+}
+
+// TestServer_WriterLogsAndDeletesEventInAnotherCard: writable_with lets a
+// parent record a child's symptom (docs/adr/011-journals.md §3), and
+// delete_event finds that event in the child's card, not the parent's.
+func TestServer_WriterLogsAndDeletesEventInAnotherCard(t *testing.T) {
+	provider := llmtest.New("fake").WithStructured(llmtest.StructuredResponse{
+		JSON: json.RawMessage(`{"category":"symptom","description":"Температура 38"}`),
+	}, llmtest.StructuredResponse{
+		// rebuildProfile's Nutrition Guidance call — see
+		// TestServer_LogEventThenDeleteEvent.
+		JSON: json.RawMessage(`{"restrictions":[],"recommendations":[]}`),
+	})
+	users := []config.UserConfig{{ID: "parent"}, {ID: "kid", SharedWith: []string{"parent"}, WritableWith: []string{"parent"}}}
+	session := newTestSession(t, provider, users)
+
+	logResult := callTool(t, session, "medical.log_event", map[string]any{"userId": "parent", "subjectId": "kid", "text": "температура 38"})
+	require.False(t, logResult.IsError, "%v", logResult.Content)
+	logOut := requireContentMirrorsStructured[struct {
+		EventID string `json:"eventId"`
+	}](t, logResult)
+
+	kidTimeline := requireContentMirrorsStructured[struct {
+		Events []struct {
+			EventID string `json:"eventId"`
+		} `json:"events"`
+	}](t, callTool(t, session, "medical.timeline", map[string]any{"userId": "parent", "subjectId": "kid"}))
+	require.Len(t, kidTimeline.Events, 1, "the event lands in the kid's card")
+	parentTimeline := requireContentMirrorsStructured[struct {
+		Events []struct {
+			EventID string `json:"eventId"`
+		} `json:"events"`
+	}](t, callTool(t, session, "medical.timeline", map[string]any{"userId": "parent"}))
+	require.Empty(t, parentTimeline.Events, "not in the parent's own")
+
+	deleteOut := requireContentMirrorsStructured[struct {
+		Deleted bool `json:"deleted"`
+	}](t, callTool(t, session, "medical.delete_event", map[string]any{"userId": "parent", "eventId": logOut.EventID}))
 	require.True(t, deleteOut.Deleted)
 }
 

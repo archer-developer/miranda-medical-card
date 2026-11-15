@@ -93,6 +93,19 @@ func toolParameters(providerName string) map[string]any {
 			},
 			"limit": limitProperty(),
 		}, nil)
+	case "fetal_movements":
+		// from/to required: an unbounded "every entry ever" total is never
+		// what a counting question means, and the provider's local-day
+		// arithmetic needs both ends anyway.
+		return objectSchema(map[string]any{
+			"from": dateProperty("First day of the period, in the user's local calendar."),
+			"to":   dateProperty("Last day of the period (inclusive), in the user's local calendar. For \"today\" pass today's date as both from and to."),
+			"groupBy": map[string]any{
+				"type":        "string",
+				"enum":        []string{"total", "day"},
+				"description": "\"total\" (default) — one summary for the whole period; \"day\" — the summary plus one line per day (max 93 days), for comparing days.",
+			},
+		}, []string{"from", "to"})
 	case "embeddings":
 		return objectSchema(map[string]any{
 			"searchQuery": map[string]any{
@@ -139,6 +152,7 @@ type toolCallArgs struct {
 	Structure     string `json:"structure"`
 	Parameter     string `json:"parameter"`
 	SearchQuery   string `json:"searchQuery"`
+	GroupBy       string `json:"groupBy"`
 }
 
 // decodeKnowledgeRequest parses a tool call's raw JSON arguments into a
@@ -162,6 +176,7 @@ func decodeKnowledgeRequest(providerName, argsJSON string) (KnowledgeRequest, er
 		Structure:     args.Structure,
 		Parameter:     args.Parameter,
 		Limit:         args.Limit,
+		GroupBy:       args.GroupBy,
 	}
 	if args.From != "" {
 		t, err := time.Parse(toolDateLayout, args.From)

@@ -45,3 +45,13 @@ func TestDecodeKnowledgeRequest_FromDateIsStartOfDay(t *testing.T) {
 	midnight, _ := time.Parse("2006-01-02", "2026-09-15")
 	require.Equal(t, midnight.Unix(), req.From.Unix())
 }
+
+func TestDecodeKnowledgeRequest_GroupBy(t *testing.T) {
+	req, err := decodeKnowledgeRequest("fetal_movements", `{"from":"2026-09-25","to":"2026-09-26","groupBy":"day"}`)
+	require.NoError(t, err)
+	require.Equal(t, "day", req.GroupBy)
+
+	req, err = decodeKnowledgeRequest("fetal_movements", `{"from":"2026-09-25","to":"2026-09-26"}`)
+	require.NoError(t, err)
+	require.Empty(t, req.GroupBy, "omitted groupBy stays empty; the provider treats it as total")
+}

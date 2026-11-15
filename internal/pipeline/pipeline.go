@@ -119,6 +119,10 @@ type Pipeline struct {
 
 	selfReportedEvents storage.SelfReportedEventRepository
 	medicationIntakes  storage.MedicationIntakeRepository
+	// fetalMovements is the fetal-movement journal
+	// (docs/adr/011-journals.md) — written directly, no Timeline/FTS/
+	// Embeddings, unlike selfReportedEvents above.
+	fetalMovements storage.FetalMovementRepository
 
 	fts   storage.FTSRepository
 	embed storage.EmbeddingRepository
@@ -196,6 +200,7 @@ func New(ocrProvider, ocrEscalation, extractionProvider, extractionEscalation ex
 
 		selfReportedEvents: storage.NewSelfReportedEventRepository(s),
 		medicationIntakes:  storage.NewMedicationIntakeRepository(s),
+		fetalMovements:     storage.NewFetalMovementRepository(s),
 
 		fts:   storage.NewFTSRepository(s),
 		embed: storage.NewEmbeddingRepository(s),
