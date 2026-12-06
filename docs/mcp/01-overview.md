@@ -220,7 +220,7 @@ medical.complete_medication
 
 ## Journals
 
-Высокочастотные однородные записи, которые пользователь вносит сам — шевеления плода и кормления ребёнка. Поля
+Высокочастотные однородные записи, которые пользователь вносит сам — шевеления плода, кормления, подгузники и сон ребёнка. Поля
 приходят готовыми, без LLM-обработки, мимо Timeline; итоги считает только `medical.ask` — см.
 `11-journals.md`.
 
@@ -236,6 +236,22 @@ medical.log_feeding
 medical.list_feedings
 
 medical.delete_feeding
+
+medical.log_diaper
+
+medical.list_diapers
+
+medical.delete_diaper
+
+medical.log_sleep
+
+medical.finish_sleep
+
+medical.edit_last_sleep
+
+medical.list_sleeps
+
+medical.delete_sleep
 ```
 
 ---
@@ -386,7 +402,7 @@ string, необязательный, по умолчанию равен userId
 
 Идентификатор пользователя, чьи данные требуется получить, если он отличается от `userId`. Используется, когда один член семьи спрашивает о данных другого — например, родитель спрашивает про здоровье ребёнка.
 
-Поддерживается Tools для чтения агрегированных данных — `medical.ask`, `medical.profile`, `medical.timeline`, `medical.planned_actions`, `medical.list_documents`, `medical.list_fetal_movements`, `medical.list_feedings`, `medical.list_vital_signs` — и, отдельно, Tools записи `medical.log_event`, `medical.log_fetal_movements`, `medical.log_feeding`, `medical.log_vital_signs` (см. ниже «Запись в чужую карту»). Не поддерживается у `medical.upload_document`, `medical.reprocess_document`, `medical.decline_planned_action`, `medical.complete_planned_action`, `medical.resolve_diagnosis`, `medical.start_medication`, `medical.complete_medication`.
+Поддерживается Tools для чтения агрегированных данных — `medical.ask`, `medical.profile`, `medical.timeline`, `medical.planned_actions`, `medical.list_documents`, `medical.list_fetal_movements`, `medical.list_feedings`, `medical.list_diapers`, `medical.list_sleeps`, `medical.list_vital_signs` — и, отдельно, Tools записи `medical.log_event`, `medical.log_fetal_movements`, `medical.log_feeding`, `medical.log_diaper`, `medical.log_sleep`, `medical.finish_sleep`, `medical.log_vital_signs` (см. ниже «Запись в чужую карту»). Не поддерживается у `medical.upload_document`, `medical.reprocess_document`, `medical.decline_planned_action`, `medical.complete_planned_action`, `medical.resolve_diagnosis`, `medical.start_medication`, `medical.complete_medication`.
 
 `shared_with` никогда не даёт права изменять, удалять или добавлять чужие данные — только читать.
 
@@ -396,8 +412,8 @@ string, необязательный, по умолчанию равен userId
 его `shared_with`, см. `../domain/02-user.md` §4, `../adr/011-journals.md` §3) — например, родитель
 записывает симптом ребёнка, партнёр — шевеления. С ним:
 
-- `medical.log_event`, `medical.log_fetal_movements`, `medical.log_feeding` и `medical.log_vital_signs` принимают `subjectId` и пишут в его карту;
-- `medical.delete_event`, `medical.delete_fetal_movements`, `medical.delete_feeding` и `medical.delete_vital_sign` находят запись и в картах, где `userId`
+- `medical.log_event`, `medical.log_fetal_movements`, `medical.log_feeding`, `medical.log_diaper`, `medical.log_sleep`, `medical.finish_sleep` и `medical.log_vital_signs` принимают `subjectId` и пишут в его карту;
+- `medical.delete_event`, `medical.delete_fetal_movements`, `medical.delete_feeding`, `medical.delete_diaper`, `medical.delete_sleep` и `medical.delete_vital_sign` находят запись и в картах, где `userId`
   есть в `writable_with` (владелец определяется по самой записи, как у ресурсных Tools ниже).
 
 Отказ выглядит так же, как отсутствие пользователя/записи. Автор записи журнала сохраняется в
@@ -506,6 +522,14 @@ string, необязательный, по умолчанию равен userId
 | `medical.log_feeding` | Запись кормлений ребёнка в журнал |
 | `medical.list_feedings` | Показ записей журнала кормлений за период (без итогов) |
 | `medical.delete_feeding` | Удаление записи журнала кормлений |
+| `medical.log_diaper` | Запись смен подгузника ребёнка в журнал |
+| `medical.list_diapers` | Показ записей журнала подгузников за период (без итогов) |
+| `medical.delete_diaper` | Удаление записи журнала подгузников |
+| `medical.log_sleep` | Запись сна ребёнка в журнал (в том числе открытого — без времени пробуждения) |
+| `medical.finish_sleep` | Закрытие открытого сна — отметка пробуждения |
+| `medical.edit_last_sleep` | Исправление последнего записанного сна |
+| `medical.list_sleeps` | Показ записей журнала сна за период (без итогов) |
+| `medical.delete_sleep` | Удаление записи журнала сна |
 | `medical.log_vital_signs` | Запись самостоятельно измеренных показателей (вес, рост, температура, пульс, давление) |
 | `medical.list_vital_signs` | История измерений из документов и записей пользователя |
 | `medical.delete_vital_sign` | Удаление самостоятельно введённого измерения |
@@ -538,5 +562,5 @@ string, необязательный, по умолчанию равен userId
 - **08-planned-actions.md** — получение и отмена/завершение предстоящих медицинских действий.
 - **09-diagnoses.md** — подтверждение разрешения диагноза.
 - **10-medications.md** — подтверждение завершения курса препарата.
-- **11-journals.md** — журналы (шевеления плода, кормления ребёнка): запись, показ, удаление.
+- **11-journals.md** — журналы (шевеления плода, кормления, подгузники и сон ребёнка): запись, показ, удаление.
 - **12-vital-signs.md** — самостоятельно введённые витальные показатели и их история.

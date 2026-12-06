@@ -35,5 +35,7 @@ const (
 	codeInvalidFields           = "INVALID_FIELDS"
 	codeInvalidFetalMovements   = "INVALID_FETAL_MOVEMENTS"
 	codeInvalidFeeding          = "INVALID_FEEDING"
+	codeInvalidDiaper           = "INVALID_DIAPER"
+	codeInvalidSleep            = "INVALID_SLEEP"
 	codeInvalidVitalSign        = "INVALID_VITAL_SIGN"
 )

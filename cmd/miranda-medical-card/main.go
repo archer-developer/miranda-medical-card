@@ -293,6 +293,8 @@ func run(cfg config.Config, logger *slog.Logger, configDir string) error {
 		ask.NewSelfReportedEventProvider(timelineRepo, config.UserLocations(cfg.Users)),
 		ask.NewFetalMovementProvider(storage.NewFetalMovementRepository(store), config.UserLocations(cfg.Users)),
 		ask.NewFeedingProvider(storage.NewFeedingRepository(store), config.UserLocations(cfg.Users)),
+		ask.NewDiaperProvider(storage.NewDiaperRepository(store), config.UserLocations(cfg.Users)),
+		ask.NewSleepProvider(storage.NewSleepRepository(store), config.UserLocations(cfg.Users)),
 		ask.NewVitalSignProvider(storage.NewVitalSignRepository(store), storage.NewDocumentRepository(store), config.UserLocations(cfg.Users)),
 		ask.NewMedicationProvider(storage.NewMedicationRepository(store)),
 		ask.NewDiagnosisProvider(storage.NewDiagnosisRepository(store)),

@@ -22,9 +22,9 @@ func registerAskTool(server *mcp.Server, asker *ask.Asker, gate *userGate, logge
 			"whether a value or trend is normal, what it means, possible causes, what to do — and relay its answer to the user " +
 			"verbatim: the caller must not interpret medical data itself. Merely showing, listing or counting records, or finding the " +
 			"latest one, needs no judgment — medical.timeline/medical.profile return that data directly. The exception is journals " +
-			"(fetal movements, a baby's feedings): their totals — how many, how much, gaps, intervals, averages, comparisons " +
-			"between days — always come from here, since medical.list_fetal_movements/medical.list_feedings only show one page " +
-			"of entries and adding them up yourself would miss the rest.",
+			"(fetal movements, a baby's feedings, diapers and sleep): their totals — how many, how much, gaps, intervals, " +
+			"averages, comparisons between days — always come from here, since the medical.list_* journal tools only show one " +
+			"page of entries and adding them up yourself would miss the rest.",
 	}, askHandler(asker, gate, logger))
 }
 

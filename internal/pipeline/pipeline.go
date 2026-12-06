@@ -125,6 +125,10 @@ type Pipeline struct {
 	fetalMovements storage.FetalMovementRepository
 	// feedings is the baby feeding journal (same journal rules as above).
 	feedings storage.FeedingRepository
+	// diapers and sleeps are the baby diaper and sleep journals
+	// (docs/adr/013-diaper-and-sleep-journals.md), same journal rules.
+	diapers storage.DiaperRepository
+	sleeps  storage.SleepRepository
 
 	fts   storage.FTSRepository
 	embed storage.EmbeddingRepository
@@ -204,6 +208,8 @@ func New(ocrProvider, ocrEscalation, extractionProvider, extractionEscalation ex
 		medicationIntakes:  storage.NewMedicationIntakeRepository(s),
 		fetalMovements:     storage.NewFetalMovementRepository(s),
 		feedings:           storage.NewFeedingRepository(s),
+		diapers:            storage.NewDiaperRepository(s),
+		sleeps:             storage.NewSleepRepository(s),
 
 		fts:   storage.NewFTSRepository(s),
 		embed: storage.NewEmbeddingRepository(s),

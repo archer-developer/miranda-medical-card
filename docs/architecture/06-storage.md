@@ -211,8 +211,9 @@ Extraction является промежуточным представлени�
 ## Journal Layer
 
 Высокочастотные однородные записи, которые пользователь вносит сам (`../adr/011-journals.md`): сейчас —
-шевеления плода (`journal_fetal_movements`) и кормления ребёнка (`journal_feeding`,
-`journal_feeding_foods`). Все таблицы журналов называются с префиксом `journal_`.
+шевеления плода (`journal_fetal_movements`), кормления ребёнка (`journal_feeding`,
+`journal_feeding_foods`), подгузники (`journal_diaper`) и сон (`journal_sleep`,
+`../adr/013-diaper-and-sleep-journals.md`). Все таблицы журналов называются с префиксом `journal_`.
 
 В отличие от Domain Layer, журнал — первичные данные, а не производные: он пишется напрямую (без
 Pipeline и LLM), никогда не попадает в Timeline, FTS и Embeddings, и не перестраивается из чего-либо

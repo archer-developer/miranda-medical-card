@@ -19,7 +19,7 @@ var allProviderNames = []string{
 	"medications", "diagnoses", "procedures", "profile",
 	"lab_results", "instrumental_findings",
 	"documents", "embeddings",
-	"fetal_movements", "feedings", "vital_signs",
+	"fetal_movements", "feedings", "diapers", "sleep", "vital_signs",
 }
 
 func registryOfAllProviders() *ask.Registry {
@@ -154,6 +154,28 @@ func TestToolDefsForRegistry_FeedingsRequiresFromAndTo(t *testing.T) {
 	props, _ := tool.Parameters["properties"].(map[string]any)
 	for _, p := range []string{"type", "breastSide", "food", "groupBy"} {
 		require.Contains(t, props, p)
+	}
+}
+
+func TestToolDefsForRegistry_DiapersAndSleepRequireFromAndTo(t *testing.T) {
+	registry := registryOfAllProviders()
+	fake := &recordingChatProvider{text: "no lookup needed"}
+	asker := ask.NewAsker(fake, registry, ask.NewSessionStore(nil), testProviderTimeout, 20, 8, nil)
+
+	_, err := asker.Ask(context.Background(), "alex", "alex", "", "irrelevant question")
+	require.NoError(t, err)
+
+	for name, wantProps := range map[string][]string{
+		"diapers": {"type", "stoolColor", "groupBy"},
+		"sleep":   {"type", "groupBy"},
+	} {
+		tool := toolByName(t, fake.lastReq.Tools, name)
+		required, _ := tool.Parameters["required"].([]string)
+		require.ElementsMatch(t, []string{"from", "to"}, required, name)
+		props, _ := tool.Parameters["properties"].(map[string]any)
+		for _, p := range wantProps {
+			require.Contains(t, props, p, name)
+		}
 	}
 }
 

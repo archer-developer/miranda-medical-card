@@ -447,6 +447,40 @@ CREATE TABLE IF NOT EXISTS journal_feeding_foods (
     first_time INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (feeding_id, position)
 );
+
+-- journal_diaper is one diaper change of a baby (docs/adr/013-diaper-and-sleep-journals.md
+-- §3). stool_color/stool_consistency are only ever set for dirty/mixed and
+-- are empty when not stated — never a default colour.
+CREATE TABLE IF NOT EXISTS journal_diaper (
+    id                TEXT PRIMARY KEY,
+    user_id           TEXT NOT NULL,
+    logged_by         TEXT NOT NULL,
+    type              TEXT NOT NULL,
+    changed_at        INTEGER NOT NULL,
+    stool_color       TEXT NOT NULL DEFAULT '',
+    stool_consistency TEXT NOT NULL DEFAULT '',
+    note              TEXT NOT NULL DEFAULT '',
+    logged_at         INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_journal_diaper_user_changed ON journal_diaper(user_id, changed_at);
+
+-- journal_sleep is one sleep of a baby (docs/adr/013-diaper-and-sleep-journals.md
+-- §4). ended_at NULL is an open sleep — the baby fell asleep and hasn't
+-- been logged as awake yet; medical.finish_sleep closes it. wakeups NULL
+-- means not stated, which is not the same as 0.
+CREATE TABLE IF NOT EXISTS journal_sleep (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    logged_by  TEXT NOT NULL,
+    type       TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    ended_at   INTEGER,
+    place      TEXT NOT NULL DEFAULT '',
+    wakeups    INTEGER,
+    note       TEXT NOT NULL DEFAULT '',
+    logged_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_journal_sleep_user_started ON journal_sleep(user_id, started_at);
 `
 
 // schemaMigrations holds changes applied after schema's initial CREATE

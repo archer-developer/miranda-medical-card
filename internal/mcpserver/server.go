@@ -56,6 +56,8 @@ func New(pl *pipeline.Pipeline, asker *ask.Asker, users []config.UserConfig, max
 	registerEventTools(server, pl, gate, logger)
 	registerFetalMovementTools(server, pl, gate, config.UserLocations(users), logger)
 	registerFeedingTools(server, pl, gate, config.UserLocations(users), logger)
+	registerDiaperTools(server, pl, gate, config.UserLocations(users), logger)
+	registerSleepTools(server, pl, gate, config.UserLocations(users), logger)
 	registerVitalSignTools(server, pl, gate, config.UserLocations(users), logger)
 	registerAskTool(server, asker, gate, logger)
 	registerProfileTool(server, pl, gate, links, publicBaseURL, logger)

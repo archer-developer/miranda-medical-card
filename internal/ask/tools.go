@@ -130,6 +130,41 @@ func toolParameters(providerName string) map[string]any {
 				"description": "\"total\" (default) — one summary; \"day\" (max 93 days) or \"week\" — plus one line per day/week, for comparing them.",
 			},
 		}, []string{"from", "to"})
+	case "diapers":
+		return objectSchema(map[string]any{
+			"from": dateProperty("First day of the period, in the child's local calendar."),
+			"to":   dateProperty("Last day of the period (inclusive), in the child's local calendar. For \"today\" pass today's date as both from and to."),
+			"type": map[string]any{
+				"type":        "string",
+				"enum":        []string{"wet", "dirty", "mixed", "dry"},
+				"description": "Only this diaper type (wet = urine only, dirty = stool only, mixed = both, dry = checked and empty). Omit for every type.",
+			},
+			"stoolColor": map[string]any{
+				"type":        "string",
+				"enum":        []string{"yellow", "green", "brown", "black", "red", "white"},
+				"description": "Only changes with this stool colour.",
+			},
+			"groupBy": map[string]any{
+				"type":        "string",
+				"enum":        []string{"total", "day", "week"},
+				"description": "\"total\" (default) — one summary; \"day\" (max 93 days) or \"week\" — plus one line per day/week, for comparing them.",
+			},
+		}, []string{"from", "to"})
+	case "sleep":
+		return objectSchema(map[string]any{
+			"from": dateProperty("First day of the period, in the child's local calendar."),
+			"to":   dateProperty("Last day of the period (inclusive), in the child's local calendar. For \"today\" pass today's date as both from and to."),
+			"type": map[string]any{
+				"type":        "string",
+				"enum":        []string{"nap", "night"},
+				"description": "Only this sleep type (nap = daytime sleep, night = night sleep). Omit for both.",
+			},
+			"groupBy": map[string]any{
+				"type":        "string",
+				"enum":        []string{"total", "day", "week"},
+				"description": "\"total\" (default) — one summary; \"day\" (max 93 days) or \"week\" — plus one line per day/week, for comparing them.",
+			},
+		}, []string{"from", "to"})
 	case "vital_signs":
 		return objectSchema(map[string]any{
 			"type": map[string]any{
@@ -190,6 +225,7 @@ type toolCallArgs struct {
 	Type          string `json:"type"`
 	BreastSide    string `json:"breastSide"`
 	Food          string `json:"food"`
+	StoolColor    string `json:"stoolColor"`
 }
 
 // decodeKnowledgeRequest parses a tool call's raw JSON arguments into a
@@ -217,6 +253,7 @@ func decodeKnowledgeRequest(providerName, argsJSON string) (KnowledgeRequest, er
 		Type:          args.Type,
 		BreastSide:    args.BreastSide,
 		Food:          args.Food,
+		StoolColor:    args.StoolColor,
 	}
 	if args.From != "" {
 		t, err := time.Parse(toolDateLayout, args.From)

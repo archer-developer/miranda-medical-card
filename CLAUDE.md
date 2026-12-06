@@ -96,8 +96,9 @@ as.
   Knowledge Provider abstraction
   (`Provider`/`Registry`/`KnowledgeChunk`/`KnowledgeRequest`, provider.go) and its ~10 concrete
   implementations (providers.go, search_providers.go, and the journal providers
-  fetal_movement_provider.go/feeding_provider.go plus vital_sign_provider.go, which return finished
-  totals/dynamics rather than records — see docs/adr/011-journals.md §7,
+  fetal_movement_provider.go/feeding_provider.go/diaper_provider.go/sleep_provider.go plus
+  vital_sign_provider.go, which return finished totals/dynamics rather than records — see
+  docs/adr/011-journals.md §7, docs/adr/013-diaper-and-sleep-journals.md §3.3/§5,
   docs/adr/012-self-reported-vital-signs.md §6),
   per-provider `llm.ToolDef` schema construction
   (tools.go), the merged system prompt including the clinical-safety answer rules (prompt.go), session

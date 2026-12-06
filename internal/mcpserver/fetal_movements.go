@@ -253,6 +253,19 @@ func parseJournalTime(s string, loc *time.Location) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// parseOptionalJournalTime parses value as the subject's local time; the
+// zero value means "not given".
+func parseOptionalJournalTime(value string, loc *time.Location) (*time.Time, bool) {
+	if value == "" {
+		return nil, true
+	}
+	t, ok := parseJournalTime(value, loc)
+	if !ok {
+		return nil, false
+	}
+	return &t, true
+}
+
 func fetalMovementOutput(m storage.FetalMovement, loc *time.Location) FetalMovementOutput {
 	out := FetalMovementOutput{
 		FetalMovementID: m.ID, OccurredAt: m.OccurredAt.In(loc).Format("2006-01-02 15:04"),

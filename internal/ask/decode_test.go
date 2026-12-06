@@ -64,3 +64,16 @@ func TestDecodeKnowledgeRequest_FeedingFilters(t *testing.T) {
 	require.Equal(t, "кабачок", req.Food)
 	require.Equal(t, "week", req.GroupBy)
 }
+
+func TestDecodeKnowledgeRequest_DiaperAndSleepFilters(t *testing.T) {
+	req, err := decodeKnowledgeRequest("diapers", `{"from":"2026-11-10","to":"2026-11-10","type":"dirty","stoolColor":"green","groupBy":"day"}`)
+	require.NoError(t, err)
+	require.Equal(t, "dirty", req.Type)
+	require.Equal(t, "green", req.StoolColor)
+	require.Equal(t, "day", req.GroupBy)
+
+	req, err = decodeKnowledgeRequest("sleep", `{"from":"2026-11-10","to":"2026-11-11","type":"night","groupBy":"week"}`)
+	require.NoError(t, err)
+	require.Equal(t, "night", req.Type)
+	require.Equal(t, "week", req.GroupBy)
+}

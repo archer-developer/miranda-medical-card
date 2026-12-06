@@ -61,7 +61,8 @@ type KnowledgeRequest struct {
 	// (FetalMovementProvider: "total" or "day"); empty means "total".
 	GroupBy string
 	// Type is the one kind a typed provider is asked about: a feeding type
-	// for FeedingProvider, a vital sign type for VitalSignProvider. One
+	// for FeedingProvider, a diaper type for DiaperProvider, a sleep type
+	// for SleepProvider, a vital sign type for VitalSignProvider. One
 	// field for both, since both tools call the argument "type" and
 	// toolCallArgs decodes every tool's arguments into one struct.
 	Type string
@@ -70,6 +71,8 @@ type KnowledgeRequest struct {
 	// (case-insensitive substring).
 	BreastSide string
 	Food       string
+	// StoolColor narrows DiaperProvider to changes with that stool colour.
+	StoolColor string
 }
 
 // ProviderMetadata mirrors docs/architecture/03-knowledge-providers.md §9 —
