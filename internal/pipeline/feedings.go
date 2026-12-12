@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -11,8 +13,8 @@ import (
 	"github.com/archer-developer/miranda-medical-card/internal/storage"
 )
 
-// ErrInvalidFeeding wraps every validation failure of LogFeedings — the
-// MCP layer maps it to INVALID_FEEDING.
+// ErrInvalidFeeding wraps every validation failure of LogFeedings and
+// FinishFeeding — the MCP layer maps it to INVALID_FEEDING.
 var ErrInvalidFeeding = errors.New("invalid feeding")
 
 // Bounds from docs/adr/011-journals.md §4: wide enough for any real
@@ -136,10 +138,19 @@ func prepareFeeding(e FeedingEntry, now time.Time) (storage.Feeding, error) {
 	if err := validateFeedingAmounts(f); err != nil {
 		return storage.Feeding{}, err
 	}
-	if utf8.RuneCountInString(f.Note) > maxFeedingTextRunes || utf8.RuneCountInString(f.FormulaName) > maxFeedingTextRunes {
-		return storage.Feeding{}, fmt.Errorf("note and formulaName must be at most %d characters", maxFeedingTextRunes)
+	if err := validateFeedingText(f); err != nil {
+		return storage.Feeding{}, err
 	}
 	return f, nil
+}
+
+// validateFeedingText bounds the free-text fields, shared by LogFeedings
+// and FinishFeeding.
+func validateFeedingText(f storage.Feeding) error {
+	if utf8.RuneCountInString(f.Note) > maxFeedingTextRunes || utf8.RuneCountInString(f.FormulaName) > maxFeedingTextRunes {
+		return fmt.Errorf("note and formulaName must be at most %d characters", maxFeedingTextRunes)
+	}
+	return nil
 }
 
 // validateFeedingAmounts enforces docs/adr/011-journals.md §4's table: the
@@ -288,4 +299,167 @@ func (p *Pipeline) ListFeedings(ctx context.Context, userID string, from, to tim
 		return filtered[:limit], true, nil
 	}
 	return filtered, false, nil
+}
+
+// finishableFeedingTypes are the types that have a duration: a feeding of
+// one of them can be started open (log_feeding without endedAt) and closed
+// by FinishFeeding. Water and solids are logged instantly with their amount.
+var finishableFeedingTypes = []string{storage.FeedingTypeBreast, storage.FeedingTypeExpressedMilk, storage.FeedingTypeFormula}
+
+// FeedingFinish is medical.finish_feeding's request
+// (docs/mcp/11-journals.md §21). A nil or empty field keeps the value the
+// feeding was started with; a given one overrides it.
+type FeedingFinish struct {
+	// FeedingID "" means the latest open feeding (see isOpenFeeding)
+	// started within maxFeedingDuration.
+	FeedingID string
+	// EndedAt nil means now.
+	EndedAt      *time.Time
+	BreastSide   string
+	LeftMinutes  *int
+	RightMinutes *int
+	EatenMl      *int
+	OfferedMl    *int
+	FormulaName  string
+	Note         string
+}
+
+// FinishFeeding closes one of userID's open feedings — "закончила кормить"
+// after a log_feeding without endedAt, from Miranda or the baby terminal
+// (docs/domain/15-feeding.md §4). The given fields are merged over the
+// stored row and the result must pass every rule a logged feeding does;
+// for one breast side with no minutes at all, that side gets the elapsed
+// time. No duplicate check, no LLM. The feeding keeps its loggedBy, type
+// and start — like FinishSleep, whoever noted the start logged it.
+//
+// The write is guarded by ended_at IS NULL (storage.FeedingRepository.Finish),
+// so when two devices finish the same feeding at once exactly one
+// succeeds and the other gets "already finished".
+func (p *Pipeline) FinishFeeding(ctx context.Context, userID string, fin FeedingFinish) (storage.Feeding, error) {
+	now := time.Now().UTC()
+	open, err := p.feedingToFinish(ctx, userID, strings.TrimSpace(fin.FeedingID), now)
+	if err != nil {
+		return storage.Feeding{}, err
+	}
+	if open.EndedAt != nil {
+		return storage.Feeding{}, fmt.Errorf("pipeline: finish feeding: %w: feeding %s is already finished", ErrInvalidFeeding, open.ID)
+	}
+	if !slices.Contains(finishableFeedingTypes, open.Type) {
+		return storage.Feeding{}, fmt.Errorf("pipeline: finish feeding: %w: only breast, expressed_milk and formula feedings can be finished — water and solids are logged with their amount, not started and finished", ErrInvalidFeeding)
+	}
+
+	end := now
+	if fin.EndedAt != nil {
+		end = fin.EndedAt.UTC()
+	}
+	end = end.Truncate(time.Minute)
+	switch {
+	case end.After(now.Add(maxFeedingFutureSkew)):
+		return storage.Feeding{}, fmt.Errorf("pipeline: finish feeding: %w: endedAt is in the future", ErrInvalidFeeding)
+	case end.Before(open.StartedAt):
+		return storage.Feeding{}, fmt.Errorf("pipeline: finish feeding: %w: endedAt is before the feeding's start (%s UTC)", ErrInvalidFeeding, open.StartedAt.Format("2006-01-02 15:04"))
+	case end.Sub(open.StartedAt) > maxFeedingDuration:
+		return storage.Feeding{}, fmt.Errorf("pipeline: finish feeding: %w: endedAt is more than %s after the feeding's start (%s UTC) — pass the real endedAt, or delete the feeding (medical.delete_feeding) and log it again", ErrInvalidFeeding, maxFeedingDuration, open.StartedAt.Format("2006-01-02 15:04"))
+	}
+
+	merged := mergeFeedingFinish(open, fin)
+	merged.EndedAt = &end
+	if merged.Type == storage.FeedingTypeBreast && merged.LeftMinutes == nil && merged.RightMinutes == nil {
+		switch merged.BreastSide {
+		case storage.BreastSideLeft:
+			merged.LeftMinutes = elapsedBreastMinutes(merged.StartedAt, end)
+		case storage.BreastSideRight:
+			merged.RightMinutes = elapsedBreastMinutes(merged.StartedAt, end)
+		}
+	}
+	if merged.Type == storage.FeedingTypeBreast && merged.BreastSide == storage.BreastSideBoth && (merged.LeftMinutes == nil || merged.RightMinutes == nil) {
+		return storage.Feeding{}, fmt.Errorf("pipeline: finish feeding: %w: breastSide both needs leftMinutes and rightMinutes — the split between the sides can't be guessed from the elapsed time", ErrInvalidFeeding)
+	}
+	if err := validateFeedingAmounts(merged); err != nil {
+		return storage.Feeding{}, fmt.Errorf("pipeline: finish feeding: %w: %s", ErrInvalidFeeding, err)
+	}
+	if err := validateFeedingText(merged); err != nil {
+		return storage.Feeding{}, fmt.Errorf("pipeline: finish feeding: %w: %s", ErrInvalidFeeding, err)
+	}
+
+	done, err := p.feedings.Finish(ctx, open.ID, userID, storage.FeedingPatch{
+		EndedAt: end, BreastSide: merged.BreastSide, LeftMinutes: merged.LeftMinutes, RightMinutes: merged.RightMinutes,
+		EatenMl: merged.EatenMl, OfferedMl: merged.OfferedMl, FormulaName: merged.FormulaName, Note: merged.Note,
+	})
+	if errors.Is(err, storage.ErrNotFound) {
+		// Open when read above, gone or closed now: another device won.
+		return storage.Feeding{}, fmt.Errorf("pipeline: finish feeding: %w: feeding %s is already finished", ErrInvalidFeeding, open.ID)
+	}
+	if err != nil {
+		return storage.Feeding{}, fmt.Errorf("pipeline: finish feeding: %w", err)
+	}
+	return done, nil
+}
+
+// feedingToFinish resolves FeedingFinish.FeedingID. Someone else's id is
+// reported exactly like an unknown one — the caller can't tell "exists but
+// not yours" from "doesn't exist" (docs/mcp/01-overview.md §11).
+func (p *Pipeline) feedingToFinish(ctx context.Context, userID, id string, now time.Time) (storage.Feeding, error) {
+	if id != "" {
+		f, err := p.feedings.Get(ctx, id, userID)
+		if errors.Is(err, storage.ErrNotFound) {
+			return storage.Feeding{}, fmt.Errorf("pipeline: finish feeding: %w: no open feeding with feedingId %q", ErrInvalidFeeding, id)
+		}
+		if err != nil {
+			return storage.Feeding{}, fmt.Errorf("pipeline: finish feeding: %w", err)
+		}
+		return f, nil
+	}
+	since := now.Add(-maxFeedingDuration)
+	recent, err := p.feedings.ListByUser(ctx, userID, storage.DateRange{From: &since})
+	if err != nil {
+		return storage.Feeding{}, fmt.Errorf("pipeline: finish feeding: %w", err)
+	}
+	for i := len(recent) - 1; i >= 0; i-- { // ListByUser is oldest first
+		if isOpenFeeding(recent[i]) {
+			return recent[i], nil
+		}
+	}
+	return storage.Feeding{}, fmt.Errorf("pipeline: finish feeding: %w: no open feeding started in the last %s — if the feeding is over, log it whole with medical.log_feeding (startedAt and endedAt)", ErrInvalidFeeding, maxFeedingDuration)
+}
+
+// isOpenFeeding is the open-feeding definition the default target uses,
+// the same one the baby terminal shows as a running timer: no end, a type
+// with a duration, and none of the amounts a finished feeding gets. A
+// voice-logged "смесь 120, съел 90" has no endedAt either, but it is a
+// complete record, never a feeding still going.
+func isOpenFeeding(f storage.Feeding) bool {
+	return f.EndedAt == nil && slices.Contains(finishableFeedingTypes, f.Type) &&
+		f.LeftMinutes == nil && f.RightMinutes == nil && f.EatenMl == nil
+}
+
+// mergeFeedingFinish overlays the fields fin gives on f.
+func mergeFeedingFinish(f storage.Feeding, fin FeedingFinish) storage.Feeding {
+	if s := strings.TrimSpace(fin.BreastSide); s != "" {
+		f.BreastSide = s
+	}
+	for _, field := range []struct{ dst, src **int }{
+		{&f.LeftMinutes, &fin.LeftMinutes}, {&f.RightMinutes, &fin.RightMinutes},
+		{&f.EatenMl, &fin.EatenMl}, {&f.OfferedMl, &fin.OfferedMl},
+	} {
+		if *field.src != nil {
+			*field.dst = *field.src
+		}
+	}
+	if s := strings.TrimSpace(fin.FormulaName); s != "" {
+		f.FormulaName = s
+	}
+	if s := strings.TrimSpace(fin.Note); s != "" {
+		f.Note = s
+	}
+	return f
+}
+
+// elapsedBreastMinutes is the default for a one-side breast feeding
+// finished without minutes: the whole elapsed time on that side, rounded
+// and clamped into the 1..maxFeedingBreastMinutes a stated value must fit.
+func elapsedBreastMinutes(start, end time.Time) *int {
+	m := int(math.Round(end.Sub(start).Minutes()))
+	m = max(1, min(m, maxFeedingBreastMinutes))
+	return &m
 }
