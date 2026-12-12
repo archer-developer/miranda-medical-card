@@ -150,7 +150,7 @@ func TestServer_ListsAllRegisteredTools(t *testing.T) {
 		"medical.log_event", "medical.delete_event", "medical.decline_planned_action", "medical.complete_planned_action", "medical.resolve_diagnosis",
 		"medical.ask", "medical.profile", "medical.timeline", "medical.planned_actions",
 		"medical.log_fetal_movements", "medical.list_fetal_movements", "medical.delete_fetal_movements",
-		"medical.log_feeding", "medical.list_feedings", "medical.delete_feeding",
+		"medical.log_feeding", "medical.finish_feeding", "medical.list_feedings", "medical.delete_feeding",
 		"medical.log_diaper", "medical.list_diapers", "medical.delete_diaper",
 		"medical.log_sleep", "medical.finish_sleep", "medical.edit_last_sleep", "medical.list_sleeps", "medical.delete_sleep",
 		"medical.log_vital_signs", "medical.list_vital_signs", "medical.delete_vital_sign",

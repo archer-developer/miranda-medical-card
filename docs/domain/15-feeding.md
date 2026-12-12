@@ -50,7 +50,7 @@ Knowledge Provider (`../adr/011-journals.md` §2).
 | `loggedBy` | string | ✅ | Кто записал — например, «кто кормил». |
 | `type` | enum | ✅ | §2. |
 | `startedAt` | timestamp | ✅ | Начало, с точностью до минуты. |
-| `endedAt` | timestamp | ❌ | Конец, не раньше начала и не позже чем через 4 часа. |
+| `endedAt` | timestamp | ❌ | Конец, не раньше начала и не позже чем через 4 часа. Пустой у мгновенной записи (вода, прикорм, бутылочка «съел 90») и у кормления, которое ещё идёт (§4). |
 | `breastSide` | enum | только `breast` | `left` \| `right` \| `both`. Обязателен и без минут: «покормила из правой» — всё равно кормление из правой. |
 | `leftMinutes`, `rightMinutes` | integer | ❌ | Только `breast`, 1–120, и только для стороны из `breastSide`. |
 | `eatenMl` | integer | ❌ | 0–500. `0` — предложили, но не пил; пустое — объём не назван. |
@@ -73,7 +73,17 @@ Knowledge Provider (`../adr/011-journals.md` §2).
 - Объёма грудного молока не существует — для груди только число кормлений и минуты.
 - Кормление, совпадающее с существующим по минуте, типу, количествам и продуктам, повторно не создаётся
   — то же кормление, записанное вторым родителем, остаётся одним.
-- Нет записи в Timeline, FTS, Embeddings; нет LLM-обработки; нет редактирования.
+- Нет записи в Timeline, FTS, Embeddings; нет LLM-обработки. Редактирования нет, кроме закрытия через
+  `medical.finish_feeding` (`../mcp/11-journals.md` §21): кормление грудью, сцеженным молоком или смесью
+  можно начать без `endedAt` и без минут/`eatenMl` («начала кормить») и закрыть позже — тот же
+  родитель или другой, голосом через Miranda или в терминале. Закрытие ставит `endedAt` и дописывает
+  названные поля поверх записанных при старте; результат проходит все проверки новой записи. Тип,
+  начало, продукты и `loggedBy` не меняются. Вода и прикорм не закрываются — у них нет длительности.
+- **Открытое кормление** — без `endedAt`, типа `breast`/`expressed_milk`/`formula`, без `leftMinutes`,
+  `rightMinutes` и `eatenMl`. Без `feedingId` закрывается самое позднее открытое, начатое не раньше
+  чем 4 часа назад; более старое — только по `feedingId` и с настоящим `endedAt`.
+- Закрытие атомарно: `UPDATE … WHERE … AND ended_at IS NULL` — из двух одновременных закрытий одного
+  кормления проходит ровно одно, второе получает `INVALID_FEEDING` «already finished».
 - Реакции (сыпь, рвота) в журнале не хранятся — это `SelfReportedEvent` (`12-self-reported-events.md`).
   `firstTime` позволяет `medical.ask` связать «новый продукт → сыпь на следующий день».
 
@@ -86,6 +96,7 @@ Knowledge Provider (`../adr/011-journals.md` §2).
 ```text
 Add(f Feeding) (Feeding, error)              // кормление и продукты — в одной транзакции
 Get(id, userId string) (Feeding, error)
+Finish(id, userId string, patch FeedingPatch) (Feeding, error)  // только открытое: ... AND ended_at IS NULL
 Remove(id, userId string) error              // продукты удаляются каскадом
 ListByUser(userId string, filter DateRange) ([]Feeding, error)  // старые первыми, с продуктами
 ```

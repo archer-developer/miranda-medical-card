@@ -14,7 +14,8 @@ import (
 )
 
 // Feeding journal tools (docs/adr/011-journals.md §5, docs/mcp/11-journals.md).
-// Same shape and access rules as fetal_movements.go.
+// Same shape and access rules as fetal_movements.go, plus
+// medical.finish_feeding for a feeding started open (docs/mcp/11-journals.md §21).
 
 const (
 	defaultFeedingListLimit = 50
@@ -34,8 +35,24 @@ func registerFeedingTools(server *mcp.Server, pl *pipeline.Pipeline, gate *userG
 			"names: the plain product in the nominative singular (\"кабачок\", not \"пюре из кабачка Gerber\"; the brand goes in " +
 			"note); firstTime=true only if the user says it's the first time. startedAt is the time the user named, not the " +
 			"time of the message. Symptoms or reactions (rash, vomiting, refusing to eat with a fever) are not stored here — " +
-			"log them with medical.log_event. Re-sending an identical entry is safe: it comes back with duplicate=true.",
+			"log them with medical.log_event. Re-sending an identical entry is safe: it comes back with duplicate=true. A " +
+			"breast or bottle feeding that has only just begun (\"начала кормить, левая грудь\", \"дала бутылочку 120\") is " +
+			"logged without endedAt and without the minutes/eatenMl that aren't known yet, and closed later with " +
+			"medical.finish_feeding — never log it a second time when it ends.",
 	}, logFeedingHandler(pl, gate, locations, logger))
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "medical.finish_feeding",
+		Description: "Closes a feeding that is still going — a breast, expressed_milk or formula feeding logged with " +
+			"medical.log_feeding without endedAt (by voice or in the baby terminal) — when the user says it is over: " +
+			"\"закончила кормить\", \"покормила, левая 15 минут\", \"допил 90 из 120\". Use this tool for it instead of logging it again " +
+			"with medical.log_feeding, which would store a second feeding. Without feedingId it closes the baby's most recent " +
+			"unfinished feeding started within the last 4 hours. endedAt is the time the user named (omit for right now). Give " +
+			"only what the user said, with log_feeding's units: breastSide if it changed (both), leftMinutes/rightMinutes, " +
+			"eatenMl/offeredMl in ml, formulaName, note. For one breast side without minutes the service records the elapsed " +
+			"time; for both sides it needs both minutes. Fails with INVALID_FEEDING if there is no open feeding (then, if the " +
+			"user gives both times, log the whole feeding with medical.log_feeding) or it is already finished.",
+	}, finishFeedingHandler(pl, gate, locations, logger))
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "medical.list_feedings",
@@ -164,6 +181,51 @@ func logFeedingHandler(pl *pipeline.Pipeline, gate *userGate, locations map[stri
 		logger.Info("log_feeding", "userId", in.UserID, "subjectId", subjectID, "entries", len(logged), "duplicates", duplicates)
 		// Content deliberately left nil — see events.go's logEventHandler.
 		return nil, out, nil
+	}
+}
+
+// --- medical.finish_feeding ---
+
+type FinishFeedingInput struct {
+	UserID       string `json:"userId" jsonschema:"Who is finishing the feeding."`
+	SubjectID    string `json:"subjectId,omitempty" jsonschema:"Whose journal — normally the baby's user_id (e.g. \"kid\"), never a display name. Requires the caller in their writable_with. Omit only for the caller's own journal."`
+	FeedingID    string `json:"feedingId,omitempty" jsonschema:"The feeding to finish, as returned by medical.log_feeding or medical.list_feedings. Omit for the baby's most recent unfinished feeding started within the last 4 hours."`
+	EndedAt      string `json:"endedAt,omitempty" jsonschema:"When the feeding ended: local time YYYY-MM-DDTHH:MM (in the baby's timezone), or RFC 3339 with an offset. The time the user named, not the time of the message. Omit only for right now."`
+	BreastSide   string `json:"breastSide,omitempty" jsonschema:"breast only: left, right or both — only if it differs from the side the feeding was started with."`
+	LeftMinutes  *int   `json:"leftMinutes,omitempty" jsonschema:"breast only: minutes on the left breast, integer, only if stated."`
+	RightMinutes *int   `json:"rightMinutes,omitempty" jsonschema:"breast only: minutes on the right breast, integer, only if stated."`
+	EatenMl      *int   `json:"eatenMl,omitempty" jsonschema:"expressed_milk, formula: ml actually drunk, integer, only if stated in ml. 0 if the baby refused."`
+	OfferedMl    *int   `json:"offeredMl,omitempty" jsonschema:"expressed_milk, formula: ml in the bottle, integer, only if stated."`
+	FormulaName  string `json:"formulaName,omitempty" jsonschema:"formula only: the formula's name/brand, if stated."`
+	Note         string `json:"note,omitempty" jsonschema:"Anything that didn't fit the fields, in the user's own words. Replaces the note the feeding was started with."`
+}
+
+func finishFeedingHandler(pl *pipeline.Pipeline, gate *userGate, locations map[string]*time.Location, logger *slog.Logger) mcp.ToolHandlerFor[FinishFeedingInput, FeedingOutput] {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, in FinishFeedingInput) (*mcp.CallToolResult, FeedingOutput, error) {
+		subjectID, err := gate.resolveWritableSubject(in.UserID, in.SubjectID)
+		if err != nil {
+			return nil, FeedingOutput{}, err
+		}
+		loc := subjectLocation(locations, subjectID)
+		ended, ok := parseOptionalJournalTime(in.EndedAt, loc)
+		if !ok {
+			return nil, FeedingOutput{}, mcpError(codeInvalidFeeding, "endedAt must be YYYY-MM-DDTHH:MM (local time) or RFC 3339 with an offset, got %q", in.EndedAt)
+		}
+		done, err := pl.FinishFeeding(ctx, subjectID, pipeline.FeedingFinish{
+			FeedingID: in.FeedingID, EndedAt: ended, BreastSide: in.BreastSide,
+			LeftMinutes: in.LeftMinutes, RightMinutes: in.RightMinutes, EatenMl: in.EatenMl, OfferedMl: in.OfferedMl,
+			FormulaName: in.FormulaName, Note: in.Note,
+		})
+		if err != nil {
+			if errors.Is(err, pipeline.ErrInvalidFeeding) {
+				return nil, FeedingOutput{}, mcpError(codeInvalidFeeding, "%v", err)
+			}
+			logger.Error("finish_feeding failed", "userId", in.UserID, "subjectId", subjectID, "error", err)
+			return nil, FeedingOutput{}, mcpError(codeStorageError, "%v", err)
+		}
+		logger.Info("finish_feeding", "userId", in.UserID, "subjectId", subjectID, "feedingId", done.ID)
+		// Content deliberately left nil — see events.go's logEventHandler.
+		return nil, feedingOutput(done, loc), nil
 	}
 }
 
