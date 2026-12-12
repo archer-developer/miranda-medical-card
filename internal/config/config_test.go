@@ -487,3 +487,100 @@ users:
 	require.Contains(t, err.Error(), "writable_with")
 	require.Contains(t, err.Error(), "shared_with")
 }
+
+// TestLoad_LegacyAuthTokenIsAnUnrestrictedDefaultCaller: a config written
+// before auth.tokens existed keeps working unchanged — auth_token_env is
+// the caller "default" with every tool (docs/mcp/01-overview.md §5).
+func TestLoad_LegacyAuthTokenIsAnUnrestrictedDefaultCaller(t *testing.T) {
+	cfg, err := config.Load(writeYAML(t, `
+users:
+  - id: alex
+`))
+	require.NoError(t, err)
+	require.Equal(t, []config.AuthTokenConfig{{Name: "default", TokenEnv: "MEDICAL_CARD_MCP_TOKEN"}}, cfg.AuthTokens())
+}
+
+func TestLoad_AuthTokensFollowTheLegacyOne(t *testing.T) {
+	cfg, err := config.Load(writeYAML(t, `
+auth:
+  tokens:
+    - name: " baby-terminal "
+      token_env: MEDICAL_CARD_MCP_TOKEN_BABY_TERMINAL
+      allowed_tools: [medical.log_feeding, " medical.finish_feeding "]
+    - name: tablet
+      token_env: MEDICAL_CARD_MCP_TOKEN_TABLET
+users:
+  - id: alex
+`))
+	require.NoError(t, err)
+	require.Equal(t, []config.AuthTokenConfig{
+		{Name: "default", TokenEnv: "MEDICAL_CARD_MCP_TOKEN"},
+		{Name: "baby-terminal", TokenEnv: "MEDICAL_CARD_MCP_TOKEN_BABY_TERMINAL", AllowedTools: []string{"medical.log_feeding", "medical.finish_feeding"}},
+		{Name: "tablet", TokenEnv: "MEDICAL_CARD_MCP_TOKEN_TABLET"},
+	}, cfg.AuthTokens(), "names and tools are trimmed; no allowed_tools means every tool")
+}
+
+func TestLoad_AuthTokensWithoutTheLegacyToken(t *testing.T) {
+	cfg, err := config.Load(writeYAML(t, `
+auth_token_env: ""
+auth:
+  tokens:
+    - name: miranda
+      token_env: MEDICAL_CARD_MCP_TOKEN
+users:
+  - id: alex
+`))
+	require.NoError(t, err)
+	require.Equal(t, []config.AuthTokenConfig{{Name: "miranda", TokenEnv: "MEDICAL_CARD_MCP_TOKEN"}}, cfg.AuthTokens(),
+		"an empty auth_token_env adds no default caller")
+}
+
+func TestLoad_AuthTokenRules(t *testing.T) {
+	for name, tc := range map[string]struct {
+		yaml string
+		want string
+	}{
+		"no token at all": {`
+auth_token_env: ""
+`, "no bearer token configured"},
+		"empty name": {`
+auth:
+  tokens: [{name: " ", token_env: T1}]
+`, "auth.tokens[0].name must not be empty"},
+		"duplicate name": {`
+auth:
+  tokens: [{name: a, token_env: T1}, {name: a, token_env: T2}]
+`, `auth.tokens[1].name "a" is a duplicate`},
+		"name taken by auth_token_env": {`
+auth:
+  tokens: [{name: default, token_env: T1}]
+`, `auth.tokens[0].name "default" is a duplicate`},
+		"empty token_env": {`
+auth:
+  tokens: [{name: a}]
+`, "auth.tokens[0].token_env must not be empty"},
+		"duplicate token_env": {`
+auth:
+  tokens: [{name: a, token_env: T1}, {name: b, token_env: T1}]
+`, `auth.tokens[1].token_env "T1" is already used`},
+		"token_env shared with auth_token_env": {`
+auth:
+  tokens: [{name: a, token_env: MEDICAL_CARD_MCP_TOKEN}]
+`, `auth.tokens[0].token_env "MEDICAL_CARD_MCP_TOKEN" is already used`},
+		"empty tool name": {`
+auth:
+  tokens: [{name: a, token_env: T1, allowed_tools: [medical.list_feedings, " "]}]
+`, "auth.tokens[0].allowed_tools[1] must not be empty"},
+		"duplicate tool name": {`
+auth:
+  tokens: [{name: a, token_env: T1, allowed_tools: [medical.list_feedings, medical.list_feedings]}]
+`, `auth.tokens[0].allowed_tools[1] "medical.list_feedings" is a duplicate`},
+	} {
+		_, err := config.Load(writeYAML(t, tc.yaml+`
+users:
+  - id: alex
+`))
+		require.Error(t, err, name)
+		require.Contains(t, err.Error(), tc.want, name)
+	}
+}
