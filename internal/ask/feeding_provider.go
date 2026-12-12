@@ -79,7 +79,7 @@ func (f feedingFilter) matches(e storage.Feeding) bool {
 	if f.feedingType != "" && e.Type != f.feedingType {
 		return false
 	}
-	if f.breastSide != "" && !(e.Type == storage.FeedingTypeBreast && (e.BreastSide == f.breastSide || e.BreastSide == storage.BreastSideBoth)) {
+	if f.breastSide != "" && (e.Type != storage.FeedingTypeBreast || (e.BreastSide != f.breastSide && e.BreastSide != storage.BreastSideBoth)) {
 		return false
 	}
 	if f.food != "" {
@@ -104,9 +104,10 @@ func (f feedingFilter) describe() string {
 	if f.feedingType != "" {
 		parts = append(parts, "тип "+feedingTypeLabels[f.feedingType])
 	}
-	if f.breastSide == storage.BreastSideLeft {
+	switch f.breastSide {
+	case storage.BreastSideLeft:
 		parts = append(parts, "левая грудь")
-	} else if f.breastSide == storage.BreastSideRight {
+	case storage.BreastSideRight:
 		parts = append(parts, "правая грудь")
 	}
 	if f.food != "" {

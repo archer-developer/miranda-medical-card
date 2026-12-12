@@ -287,8 +287,8 @@ func (p *SleepProvider) writeSleepSummary(b *strings.Builder, matched []closedSl
 			line += fmt.Sprintf("; в том числе %s — окончание сна, начавшегося до периода (в число снов не входит)", minutesString(ty.carried))
 		}
 		if t == storage.SleepTypeNight && ty.count > 0 {
-			switch {
-			case ty.withWakeup == 0:
+			switch ty.withWakeup {
+			case 0:
 				line += "; число пробуждений не указано"
 			default:
 				line += fmt.Sprintf("; ночных пробуждений: %d (в %s с указанием", ty.wakeups, inEntries(ty.withWakeup))

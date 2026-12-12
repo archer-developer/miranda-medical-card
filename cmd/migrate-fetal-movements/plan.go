@@ -203,7 +203,7 @@ func buildPlan(events []sourceEvent, opts planOptions) migrationPlan {
 			out.Flags = append(out.Flags, baseFlag)
 		}
 		out.Times = resolveTimes(e, base, times, opts.Loc)
-		if len(times) > 0 && !(len(out.Times) == 1 && out.Times[0].Equal(e.OccurredAt)) {
+		if len(times) > 0 && (len(out.Times) != 1 || !out.Times[0].Equal(e.OccurredAt)) {
 			out.Flags = append(out.Flags, fmt.Sprintf("время из текста (%d)", len(times)))
 		}
 

@@ -94,7 +94,7 @@ func runFakeClaude() {
 		fmt.Fprintln(os.Stderr, "connect:", err)
 		os.Exit(2)
 	}
-	defer session.Close()
+	defer func() { _ = session.Close() }()
 
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 1<<20), 1<<20)

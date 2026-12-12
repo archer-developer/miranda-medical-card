@@ -159,7 +159,7 @@ func validateFeedingText(f storage.Feeding) error {
 // on a formula feeding means the caller confused the shape, and finding
 // that out now beats finding it in a total later.
 func validateFeedingAmounts(f storage.Feeding) error {
-	allowed := map[string]bool{}
+	var allowed map[string]bool
 	switch f.Type {
 	case storage.FeedingTypeBreast:
 		allowed = map[string]bool{"breastSide": true, "leftMinutes": true, "rightMinutes": true}
