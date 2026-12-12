@@ -38,4 +38,7 @@ const (
 	codeInvalidDiaper           = "INVALID_DIAPER"
 	codeInvalidSleep            = "INVALID_SLEEP"
 	codeInvalidVitalSign        = "INVALID_VITAL_SIGN"
+	// codeForbiddenTool: the caller's token may not use this tool
+	// (RestrictTools).
+	codeForbiddenTool = "FORBIDDEN_TOOL"
 )

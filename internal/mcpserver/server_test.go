@@ -33,27 +33,10 @@ import (
 // fileURI helper).
 const testPublicBaseURL = "https://medical-card.test:8791"
 
-// newTestSession wires a real Pipeline + Asker (both backed by an in-memory
-// SQLite Store and fake LLM/embedder) behind mcpserver.New, connects an
-// in-process MCP client to it via mcp.NewInMemoryTransports, and returns a
-// ready ClientSession — end-to-end through the actual MCP protocol
-// (JSON-RPC over an in-memory pipe), not a direct Go function call, so this
-// exercises the same request/response marshaling a real client would hit.
-func newTestSession(t *testing.T, provider *llmtest.FakeProvider, users []config.UserConfig) *mcp.ClientSession {
+// newTestServer wires a real Pipeline + Asker (both backed by an in-memory
+// SQLite Store and fake LLM/embedder) behind mcpserver.New.
+func newTestServer(t *testing.T, provider *llmtest.FakeProvider, users []config.UserConfig) (*mcp.Server, *storage.Store) {
 	t.Helper()
-	session, _ := newTestSessionWithStore(t, provider, users)
-	return session
-}
-
-// newTestSessionWithStore is newTestSession plus the underlying Store, for
-// the rare test that needs to read something no MCP tool surfaces (e.g.
-// resolve_diagnosis_test.go's real, storage-assigned Diagnosis.ID — storage
-// mints that id itself now rather than trusting normalization's
-// deterministic one, see internal/storage/diagnosis.go's ReplaceForDocument).
-func newTestSessionWithStore(t *testing.T, provider *llmtest.FakeProvider, users []config.UserConfig) (*mcp.ClientSession, *storage.Store) {
-	t.Helper()
-	ctx := context.Background()
-
 	s, err := storage.Open(":memory:")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })
@@ -71,7 +54,29 @@ func newTestSessionWithStore(t *testing.T, provider *llmtest.FakeProvider, users
 	asker := ask.NewAsker(askRouter, registry, ask.NewSessionStore(storage.NewAskSessionRepository(s)), 5*time.Second, 20, 8, nil)
 
 	links := linkstore.New(storage.NewEphemeralLinkRepository(s))
-	server := mcpserver.New(pl, asker, users, 50*1024*1024, testPublicBaseURL, links, nil)
+	return mcpserver.New(pl, asker, users, 50*1024*1024, testPublicBaseURL, links, nil), s
+}
+
+// newTestSession connects an in-process MCP client to
+// newTestServer's server via mcp.NewInMemoryTransports and returns a ready
+// ClientSession — end-to-end through the actual MCP protocol (JSON-RPC over
+// an in-memory pipe), not a direct Go function call, so this exercises the
+// same request/response marshaling a real client would hit.
+func newTestSession(t *testing.T, provider *llmtest.FakeProvider, users []config.UserConfig) *mcp.ClientSession {
+	t.Helper()
+	session, _ := newTestSessionWithStore(t, provider, users)
+	return session
+}
+
+// newTestSessionWithStore is newTestSession plus the underlying Store, for
+// the rare test that needs to read something no MCP tool surfaces (e.g.
+// resolve_diagnosis_test.go's real, storage-assigned Diagnosis.ID — storage
+// mints that id itself now rather than trusting normalization's
+// deterministic one, see internal/storage/diagnosis.go's ReplaceForDocument).
+func newTestSessionWithStore(t *testing.T, provider *llmtest.FakeProvider, users []config.UserConfig) (*mcp.ClientSession, *storage.Store) {
+	t.Helper()
+	ctx := context.Background()
+	server, s := newTestServer(t, provider, users)
 
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	serverSession, err := server.Connect(ctx, serverTransport, nil)
