@@ -9,8 +9,9 @@
 // Bootstrap: envfile.Load(.env) -> list config/*.yaml (configFilePaths) ->
 // config.Load(paths...) -> build the real logger -> check required secrets
 // are set -> open SQLite + filestore -> construct Gemini providers/embedder
-// -> build Pipeline + Asker -> build the MCP server -> wrap it in a
-// Streamable HTTP handler -> mount it behind bearer auth and /healthz ->
+// -> build Pipeline + Asker -> build the MCP server and apply each caller's
+// tool allowlist -> wrap it in a Streamable HTTP handler -> mount it behind
+// bearer auth and /healthz ->
 // serve until SIGINT/SIGTERM, then shut down gracefully.
 package main
 
@@ -221,9 +222,9 @@ func seedIndicatorAliases(ctx context.Context, store *storage.Store) error {
 // config.yaml's *.yaml files live is main's own resolution of it, used both
 // to load cfg and, later, by sweepBackups to back the same directory up.
 func run(cfg config.Config, logger *slog.Logger, configDir string) error {
-	token := os.Getenv(cfg.AuthTokenEnv)
-	if token == "" {
-		return fmt.Errorf("main: environment variable %s (named by auth_token_env) is not set — refusing to start with no auth token", cfg.AuthTokenEnv)
+	callers, access, err := buildCallers(cfg.AuthTokens(), os.Getenv)
+	if err != nil {
+		return err
 	}
 
 	if err := os.MkdirAll(filepath.Dir(cfg.Database.Path), 0o755); err != nil {
@@ -362,10 +363,13 @@ func run(cfg config.Config, logger *slog.Logger, configDir string) error {
 	go sweepBackups(ctx, cfg.Backup, cfg.Database.Path, cfg.Files.Dir, configDir, dotEnvPath, logger)
 
 	server := mcpserver.New(pl, asker, cfg.Users, cfg.Files.MaxSizeBytes, cfg.PublicBaseURL, links, logger)
+	if err := mcpserver.RestrictTools(server, access, logger); err != nil {
+		return fmt.Errorf("main: %w", err)
+	}
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
 	fileHandler := mcpserver.NewFileDownloadHandler(pl, logger)
 	linkHandler := mcpserver.NewLinkDownloadHandler(links, logger)
-	handler := httpserver.New(mcpHandler, fileHandler, linkHandler, []httpserver.Caller{{Name: config.LegacyAuthTokenName, Token: token, Files: true}})
+	handler := httpserver.New(mcpHandler, fileHandler, linkHandler, callers)
 	httpServer := &http.Server{
 		Addr:    cfg.HTTPAddr,
 		Handler: handler,
@@ -399,10 +403,46 @@ func run(cfg config.Config, logger *slog.Logger, configDir string) error {
 		"addr", cfg.HTTPAddr,
 		"tls", cfg.TLS.Enabled,
 		"users", len(cfg.Users),
+		"callers", callerNames(callers),
 		"llmLogEnabled", llmLogWriter != nil,
 	)
 
 	return serveUntilInterrupted(ctx, httpServer, cfg.TLS, logger)
+}
+
+// buildCallers resolves every caller config.Config.AuthTokens lists —
+// auth_token_env as the unrestricted "default", then auth.tokens[] — into
+// the bearer tokens httpserver accepts and the per-caller tool allowlist
+// mcpserver.RestrictTools enforces. Refuses to start on an unset token
+// (an empty one would fail every request anyway) and on two callers
+// sharing a token (a request couldn't be told apart, so neither could
+// their allowlists). Errors name the variable and the caller, never a
+// token value.
+func buildCallers(tokens []config.AuthTokenConfig, getenv func(string) string) ([]httpserver.Caller, mcpserver.ToolAccess, error) {
+	callers := make([]httpserver.Caller, 0, len(tokens))
+	access := make(mcpserver.ToolAccess, len(tokens))
+	owner := make(map[string]string, len(tokens)) // token value -> caller name
+	for _, t := range tokens {
+		value := getenv(t.TokenEnv)
+		if value == "" {
+			return nil, nil, fmt.Errorf("main: environment variable %s (the token of caller %q) is not set — refusing to start with no auth token", t.TokenEnv, t.Name)
+		}
+		if other, taken := owner[value]; taken {
+			return nil, nil, fmt.Errorf("main: callers %q and %q have the same token — give each its own", other, t.Name)
+		}
+		owner[value] = t.Name
+		callers = append(callers, httpserver.Caller{Name: t.Name, Token: value, Files: len(t.AllowedTools) == 0})
+		access[t.Name] = t.AllowedTools
+	}
+	return callers, access, nil
+}
+
+func callerNames(callers []httpserver.Caller) []string {
+	names := make([]string, len(callers))
+	for i, c := range callers {
+		names[i] = c.Name
+	}
+	return names
 }
 
 // buildProviders constructs every configured LLM backend once, keyed by

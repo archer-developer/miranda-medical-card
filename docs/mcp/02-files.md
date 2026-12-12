@@ -105,7 +105,7 @@ medical.get_document(documentId) → { ..., "fileUri": "https://<host>/files/<fi
 |------|----------|
 | Метод | `GET` |
 | Путь | `/files/{fileId}` |
-| Авторизация | `Authorization: Bearer <token>` — тот же токен, что и у `/mcp` |
+| Авторизация | `Authorization: Bearer <token>` — токен `/mcp` без ограничения `allowed_tools` (`01-overview.md` §5.1) |
 | Тело ответа | Байты файла как есть |
 | `Content-Type` | MIME-тип файла |
 | `Content-Disposition` | `attachment; filename="<ASCII-fallback>"; filename*=UTF-8''<percent-encoded>` (RFC 6266/5987 — имена файлов здесь регулярно кириллические) |
@@ -117,6 +117,7 @@ medical.get_document(documentId) → { ..., "fileUri": "https://<host>/files/<fi
 | HTTP-статус | Описание |
 |------|----------|
 | `401 Unauthorized` | Отсутствует либо неверен `Authorization: Bearer` |
+| `403 Forbidden` | Токен ограничен списком `allowed_tools` — файлы ему не отдаются |
 | `404 Not Found` | Файл с таким `fileId` не найден |
 | `500 Internal Server Error` | Ошибка файлового хранилища |
 

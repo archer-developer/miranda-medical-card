@@ -19,7 +19,7 @@ conventions; it doesn't duplicate that material.
 ## Architecture at a glance
 
 ```
-Miranda <--Streamable HTTP (bearer token)--> httpserver
+Miranda <--Streamable HTTP (bearer token)--> httpserver <-- other callers (own token + tool allowlist)
                                                   |
                                              mcpserver
                                           /   |   |    \
@@ -117,7 +117,8 @@ as.
   that `Default()` never would. `config/config.yaml.dist` is the single checked-in, documented template —
   never loaded by the running service; a real deployment's own `config/*.yaml` files are gitignored.
   Secrets are never in YAML: config stores only an environment variable *name*
-  (`auth_token_env`, `api_key_envs`, ...), the value is read from the process environment at startup.
+  (`auth_token_env`, `auth.tokens[].token_env`, `api_key_envs`, ...), the value is read from the process
+  environment at startup.
 - **`internal/mcpserver`** — MCP tool registration/handlers on `github.com/modelcontextprotocol/go-sdk/mcp`.
   Each tool: typed `XxxInput`/`XxxOutput` structs with `json`+`jsonschema:"..."` tags, a handler
   registered via `mcp.AddTool`. `userGate` (users.go) is the single source of truth for `userId`/
@@ -157,7 +158,13 @@ as.
   unauthenticated `GET /links/{linkId}` route, deliberately separate from `/files/{fileId}` (see that
   ADR's "Почему это НЕ то же самое" section for why).
 - **`internal/httpserver`** — bearer-auth gate in front of the MCP handler and `/files/{fileId}`; kept
-  free of any MCP-specific knowledge. `/links/{linkId}` (`internal/linkstore`) is the one route mounted
+  free of any MCP-specific knowledge. Accepts several callers (`Caller`: the legacy `auth_token_env` as
+  `default` plus `auth.tokens[]`), each verified through the go-sdk's `auth.RequireBearerToken` so the
+  caller's name reaches every MCP request as `auth.TokenInfo.UserID` (and the SDK binds each session to
+  it); `/files` only for callers without a tool allowlist. The allowlist itself is
+  `mcpserver.RestrictTools` (internal/mcpserver/access.go): a receiving middleware that filters
+  `tools/list` and answers `tools/call` of any other tool with `FORBIDDEN_TOOL`
+  (docs/mcp/01-overview.md §5.1). `/links/{linkId}` (`internal/linkstore`) is the one route mounted
   here without that gate — its random id + TTL is the access control, not the shared token.
 - **`internal/backup`** — periodic snapshotting of everything under `data/` that holds irreplaceable
   state: `database.path` (via SQLite's `VACUUM INTO`, safe against a live connection — see `Run`'s doc

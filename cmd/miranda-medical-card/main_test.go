@@ -7,6 +7,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/archer-developer/miranda-medical-card/internal/config"
+	"github.com/archer-developer/miranda-medical-card/internal/httpserver"
+	"github.com/archer-developer/miranda-medical-card/internal/mcpserver"
 )
 
 // TestTeeHandler_WarnReachesBothStdoutAndFile reproduces a production bug
@@ -54,4 +58,35 @@ func TestTeeHandler_WithAttrsPropagatesToBothDestinations(t *testing.T) {
 
 	require.True(t, strings.Contains(fileBuf.String(), "documentId=doc_42"))
 	require.True(t, strings.Contains(stdoutBuf.String(), "documentId=doc_42"))
+}
+
+func TestBuildCallers_LegacyTokenAndRestrictedCallers(t *testing.T) {
+	env := map[string]string{"MEDICAL_CARD_MCP_TOKEN": "miranda-secret", "MEDICAL_CARD_MCP_TOKEN_BABY_TERMINAL": "terminal-secret"}
+	callers, access, err := buildCallers([]config.AuthTokenConfig{
+		{Name: "default", TokenEnv: "MEDICAL_CARD_MCP_TOKEN"},
+		{Name: "baby-terminal", TokenEnv: "MEDICAL_CARD_MCP_TOKEN_BABY_TERMINAL", AllowedTools: []string{"medical.list_feedings"}},
+	}, func(k string) string { return env[k] })
+	require.NoError(t, err)
+	require.Equal(t, []httpserver.Caller{
+		{Name: "default", Token: "miranda-secret", Files: true},
+		{Name: "baby-terminal", Token: "terminal-secret"},
+	}, callers, "only a caller with every tool may use GET /files")
+	require.Equal(t, mcpserver.ToolAccess{"default": nil, "baby-terminal": {"medical.list_feedings"}}, access)
+}
+
+func TestBuildCallers_RefusesAMissingOrSharedToken(t *testing.T) {
+	tokens := []config.AuthTokenConfig{
+		{Name: "default", TokenEnv: "MEDICAL_CARD_MCP_TOKEN"},
+		{Name: "baby-terminal", TokenEnv: "MEDICAL_CARD_MCP_TOKEN_BABY_TERMINAL", AllowedTools: []string{"medical.list_feedings"}},
+	}
+
+	_, _, err := buildCallers(tokens, func(k string) string {
+		return map[string]string{"MEDICAL_CARD_MCP_TOKEN": "miranda-secret"}[k]
+	})
+	require.ErrorContains(t, err, "MEDICAL_CARD_MCP_TOKEN_BABY_TERMINAL")
+	require.ErrorContains(t, err, `"baby-terminal"`)
+
+	_, _, err = buildCallers(tokens, func(string) string { return "same-secret" })
+	require.ErrorContains(t, err, "same token")
+	require.NotContains(t, err.Error(), "same-secret", "a token value never goes into an error or a log")
 }

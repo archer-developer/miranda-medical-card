@@ -80,7 +80,7 @@ Every answer like this comes with links to the documents it was built from — s
 
 ## How it works under the hood (short version)
 
-- Runs as a separate service that Miranda talks to over the MCP protocol — so the module itself knows nothing about Telegram, the web UI, or smart speakers, only about medical data.
+- Runs as a separate service that Miranda talks to over the MCP protocol — so the module itself knows nothing about Telegram, the web UI, or smart speakers, only about medical data. Other trusted clients (such as a baby-journal terminal) can get their own token, limited to a list of tools.
 - Documents are processed once, at upload time: text recognition → structured data extraction → the timeline and health card get updated.
 - Questions are handled by an LLM agent that decides for itself which data sources it needs to answer (history, medications, lab results, documents) — no hardcoded scripts.
 - A single static binary, no Docker, self-hosted on your own server — medical data never leaves to someone else's cloud.

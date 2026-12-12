@@ -14,7 +14,40 @@
 # ending in _env/_envs). See .env.example.
 
 # http_addr: ":8791"
+
+# auth_token_env: the environment variable holding Miranda's bearer token
+# for /mcp and GET /files/{fileId}. It is the caller named "default" and may
+# use every tool. Set it to "" only if auth.tokens lists every caller.
 # auth_token_env: "MEDICAL_CARD_MCP_TOKEN"
+
+# auth.tokens: further callers, each with its own token (read from the
+# environment variable token_env, never written here) and an optional
+# allowed_tools list (docs/mcp/01-overview.md §5.1). With allowed_tools set,
+# tools/list shows only those tools, a call to any other tool fails with
+# FORBIDDEN_TOOL, and GET /files/{fileId} answers 403. Empty or absent
+# allowed_tools means every tool. Names must be unique ("default" is
+# auth_token_env's), so must token_env; an unknown tool name stops the
+# service at startup. Example: the baby terminal, limited to the journal
+# and card-reading tools, none of which calls an LLM:
+# auth:
+#   tokens:
+#     - name: baby-terminal
+#       token_env: MEDICAL_CARD_MCP_TOKEN_BABY_TERMINAL
+#       allowed_tools:
+#         - medical.log_feeding
+#         - medical.finish_feeding
+#         - medical.list_feedings
+#         - medical.delete_feeding
+#         - medical.log_diaper
+#         - medical.list_diapers
+#         - medical.delete_diaper
+#         - medical.log_sleep
+#         - medical.finish_sleep
+#         - medical.list_sleeps
+#         - medical.delete_sleep
+#         - medical.profile
+#         - medical.planned_actions
+#         - medical.list_vital_signs
 
 # public_base_url: the externally reachable http(s) origin (scheme + host +
 # port, no trailing slash) Miranda uses to reach this service — e.g. an SSH
