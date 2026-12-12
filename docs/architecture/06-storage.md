@@ -485,7 +485,7 @@ SQLite уже обеспечивает высокую скорость дост�
 
 Medical Service хранит наиболее чувствительный тип данных во всей экосистеме Miranda, поэтому шифрование закладывается в архитектуру с v1, а не откладывается как будущее расширение.
 
-Используется тот же паттерн, что уже реализован для `miranda-diary` (см. `miranda/docs/encryption.md` и `miranda-service-skeleton/CLAUDE.md` §"Data encryption at rest"):
+Используется тот же паттерн, что уже реализован для `miranda-diary` (см. `miranda/docs/adr/002-encryption.md` и `miranda-service-skeleton/CLAUDE.md` §"Data encryption at rest"):
 
 - симметричный ключ (AES-256-GCM) генерируется и хранится не в Medical Service, а в keyring Miranda (per-user master key, разблокируемый WebAuthn PRF или паролем пользователя);
 - ключ передаётся сервису на каждый вызов MCP Tool, затрагивающий зашифрованные данные — Miranda подставляет его на уровне диспетчеризации инструмента, а не хранит и не логирует его сама Medical Service;
