@@ -365,7 +365,7 @@ func run(cfg config.Config, logger *slog.Logger, configDir string) error {
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
 	fileHandler := mcpserver.NewFileDownloadHandler(pl, logger)
 	linkHandler := mcpserver.NewLinkDownloadHandler(links, logger)
-	handler := httpserver.New(mcpHandler, fileHandler, linkHandler, token)
+	handler := httpserver.New(mcpHandler, fileHandler, linkHandler, []httpserver.Caller{{Name: config.LegacyAuthTokenName, Token: token, Files: true}})
 	httpServer := &http.Server{
 		Addr:    cfg.HTTPAddr,
 		Handler: handler,
