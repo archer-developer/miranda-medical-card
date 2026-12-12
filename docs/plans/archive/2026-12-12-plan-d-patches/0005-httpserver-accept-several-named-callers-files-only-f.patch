@@ -1,0 +1,286 @@
+From 4f36c3297b99de1a1c7939035f3c29c77edc75b1 Mon Sep 17 00:00:00 2001
+From: Alexander Samusevich <archer.developer@gmail.com>
+Date: Sat, 12 Dec 2026 15:50:50 +0300
+Subject: [PATCH 5/7] httpserver: accept several named callers, /files only for
+ unrestricted ones
+
+Bearer auth now goes through the go-sdk's auth.RequireBearerToken, so the
+caller's name reaches MCP requests as TokenInfo.UserID and the SDK binds
+each session to the token that opened it. main still passes the single
+legacy token as caller "default".
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ cmd/miranda-medical-card/main.go   |  2 +-
+ internal/httpserver/auth.go        | 79 ++++++++++++++++++++++--------
+ internal/httpserver/server.go      | 19 ++++---
+ internal/httpserver/server_test.go | 73 ++++++++++++++++++++++++++-
+ 4 files changed, 141 insertions(+), 32 deletions(-)
+
+diff --git a/cmd/miranda-medical-card/main.go b/cmd/miranda-medical-card/main.go
+index 8133f7f..b61d56a 100644
+--- a/cmd/miranda-medical-card/main.go
++++ b/cmd/miranda-medical-card/main.go
+@@ -365,7 +365,7 @@ func run(cfg config.Config, logger *slog.Logger, configDir string) error {
+ 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
+ 	fileHandler := mcpserver.NewFileDownloadHandler(pl, logger)
+ 	linkHandler := mcpserver.NewLinkDownloadHandler(links, logger)
+-	handler := httpserver.New(mcpHandler, fileHandler, linkHandler, token)
++	handler := httpserver.New(mcpHandler, fileHandler, linkHandler, []httpserver.Caller{{Name: config.LegacyAuthTokenName, Token: token, Files: true}})
+ 	httpServer := &http.Server{
+ 		Addr:    cfg.HTTPAddr,
+ 		Handler: handler,
+diff --git a/internal/httpserver/auth.go b/internal/httpserver/auth.go
+index 2f16665..f8210eb 100644
+--- a/internal/httpserver/auth.go
++++ b/internal/httpserver/auth.go
+@@ -1,36 +1,73 @@
+ package httpserver
+ 
+ import (
++	"context"
+ 	"crypto/subtle"
+ 	"net/http"
+-	"strings"
++	"time"
++
++	"github.com/modelcontextprotocol/go-sdk/auth"
+ )
+ 
+-// requireBearerToken wraps next so only requests carrying
+-// "Authorization: Bearer <token>" matching token are allowed through.
+-// Comparison uses subtle.ConstantTimeCompare to avoid timing attacks.
+-// An empty token always fails closed — without this guard, an unset token
+-// would accept any request with an empty Bearer value.
+-func requireBearerToken(token string, next http.Handler) http.Handler {
+-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+-		if token == "" {
+-			http.Error(w, "server misconfigured: no auth token configured", http.StatusInternalServerError)
+-			return
+-		}
++// Caller is one bearer token the service accepts (config.Config.AuthTokens
++// resolved against the environment by main).
++type Caller struct {
++	// Name identifies the caller. It reaches every MCP request as
++	// auth.TokenInfo.UserID, which mcpserver.RestrictTools reads for the
++	// caller's tool allowlist and the go-sdk binds each MCP session to — a
++	// session opened with one token can't be continued with another.
++	Name  string
++	Token string
++	// Files lets the caller use GET /files/{fileId}. That route serves any
++	// document by id with no per-user check, so only callers with every
++	// tool get it.
++	Files bool
++}
+ 
+-		const prefix = "Bearer "
+-		auth := r.Header.Get("Authorization")
+-		if !strings.HasPrefix(auth, prefix) {
+-			http.Error(w, "missing or malformed Authorization header", http.StatusUnauthorized)
+-			return
++// tokenInfoTTL is the expiry stamped on every verified request. The tokens
++// are static and never expire, but auth.RequireBearerToken refuses a
++// TokenInfo with a zero Expiration; it is checked right after verification
++// and never stored, so any positive value works.
++const tokenInfoTTL = time.Hour
++
++// requireCaller wraps next so only requests carrying "Authorization:
++// Bearer <token>" for one of callers get through, with the caller's Name
++// in the request context (auth.TokenInfoFromContext). Every token is
++// compared in constant time; a caller with an empty Token never matches,
++// so an unset environment variable fails closed (main also refuses to
++// start without one).
++func requireCaller(callers []Caller, next http.Handler) http.Handler {
++	verify := func(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
++		var match *Caller
++		for i := range callers {
++			c := &callers[i]
++			if c.Token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(c.Token)) == 1 {
++				match = c
++			}
++		}
++		if match == nil {
++			return nil, auth.ErrInvalidToken
+ 		}
++		return &auth.TokenInfo{UserID: match.Name, Expiration: time.Now().Add(tokenInfoTTL)}, nil
++	}
++	return auth.RequireBearerToken(verify, nil)(next)
++}
+ 
+-		presented := strings.TrimPrefix(auth, prefix)
+-		if subtle.ConstantTimeCompare([]byte(presented), []byte(token)) != 1 {
+-			http.Error(w, "invalid token", http.StatusUnauthorized)
++// requireFiles lets through only callers whose Files is set; it must sit
++// inside requireCaller, which puts the caller's name in the context.
++func requireFiles(callers []Caller, next http.Handler) http.Handler {
++	allowed := map[string]bool{}
++	for _, c := range callers {
++		if c.Files {
++			allowed[c.Name] = true
++		}
++	}
++	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		info := auth.TokenInfoFromContext(r.Context())
++		if info == nil || !allowed[info.UserID] {
++			http.Error(w, "this token may not download files", http.StatusForbidden)
+ 			return
+ 		}
+-
+ 		next.ServeHTTP(w, r)
+ 	})
+ }
+diff --git a/internal/httpserver/server.go b/internal/httpserver/server.go
+index 0825364..bfe80fc 100644
+--- a/internal/httpserver/server.go
++++ b/internal/httpserver/server.go
+@@ -1,6 +1,7 @@
+ // Package httpserver wires the MCP Streamable HTTP handler behind a single
+ // mux with bearer-token auth and an unauthenticated /healthz endpoint.
+-// Ported from miranda-diary's package of the same name.
++// Ported from miranda-diary's package of the same name; unlike it, accepts
++// several callers, each with its own token (see Caller).
+ package httpserver
+ 
+ import (
+@@ -9,9 +10,12 @@ import (
+ 
+ // New builds the top-level HTTP handler:
+ //   - GET /healthz        — unauthenticated liveness check.
+-//   - /mcp                — MCP Streamable HTTP endpoint, bearer-auth-gated.
++//   - /mcp                — MCP Streamable HTTP endpoint, bearer-auth-gated;
++//     any caller's token opens it, and the caller's name travels with the
++//     request (see Caller) for the tool allowlist.
+ //   - GET /files/{fileId} — raw file download, bearer-auth-gated the same
+-//     way as /mcp — the URI medical.get_document embeds in its response
++//     way as /mcp but only for callers with Files set (403 otherwise) —
++//     the URI medical.get_document embeds in its response
+ //     (see internal/mcpserver's fileURI/NewFileDownloadHandler) resolves
+ //     here, so Miranda fetches the original file with a plain HTTP GET
+ //     instead of a dedicated MCP tool. fileHandler must be built with
+@@ -24,16 +28,15 @@ import (
+ //     only listens on 127.0.0.1, same as /mcp and /files). linkHandler must
+ //     be built with mcpserver.NewLinkDownloadHandler.
+ //
+-// token is the shared secret both mcpHandler and fileHandler's callers must
+-// present.
+-func New(mcpHandler, fileHandler, linkHandler http.Handler, token string) http.Handler {
++// callers are the accepted bearer tokens — see Caller.
++func New(mcpHandler, fileHandler, linkHandler http.Handler, callers []Caller) http.Handler {
+ 	mux := http.NewServeMux()
+ 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+ 		w.WriteHeader(http.StatusOK)
+ 		_, _ = w.Write([]byte("ok\n"))
+ 	})
+-	mux.Handle("/mcp", requireBearerToken(token, mcpHandler))
+-	mux.Handle("GET /files/{fileId}", requireBearerToken(token, fileHandler))
++	mux.Handle("/mcp", requireCaller(callers, mcpHandler))
++	mux.Handle("GET /files/{fileId}", requireCaller(callers, requireFiles(callers, fileHandler)))
+ 	mux.Handle("GET /links/{linkId}", linkHandler)
+ 	return mux
+ }
+diff --git a/internal/httpserver/server_test.go b/internal/httpserver/server_test.go
+index 82da47b..804ccee 100644
+--- a/internal/httpserver/server_test.go
++++ b/internal/httpserver/server_test.go
+@@ -1,10 +1,12 @@
+ package httpserver_test
+ 
+ import (
++	"io"
+ 	"net/http"
+ 	"net/http/httptest"
+ 	"testing"
+ 
++	"github.com/modelcontextprotocol/go-sdk/auth"
+ 	"github.com/stretchr/testify/require"
+ 
+ 	"github.com/archer-developer/miranda-medical-card/internal/httpserver"
+@@ -20,7 +22,7 @@ func TestNew_FilesRouteRequiresBearerToken(t *testing.T) {
+ 	linkHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+ 		w.WriteHeader(http.StatusOK)
+ 	})
+-	handler := httpserver.New(mcpHandler, fileHandler, linkHandler, "secret-token")
++	handler := httpserver.New(mcpHandler, fileHandler, linkHandler, []httpserver.Caller{{Name: "default", Token: "secret-token", Files: true}})
+ 	ts := httptest.NewServer(handler)
+ 	t.Cleanup(ts.Close)
+ 
+@@ -61,7 +63,7 @@ func TestNew_LinksRouteDoesNotRequireBearerToken(t *testing.T) {
+ 	linkHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+ 		_, _ = w.Write([]byte("linkId=" + r.PathValue("linkId")))
+ 	})
+-	handler := httpserver.New(mcpHandler, fileHandler, linkHandler, "secret-token")
++	handler := httpserver.New(mcpHandler, fileHandler, linkHandler, []httpserver.Caller{{Name: "default", Token: "secret-token", Files: true}})
+ 	ts := httptest.NewServer(handler)
+ 	t.Cleanup(ts.Close)
+ 
+@@ -70,3 +72,70 @@ func TestNew_LinksRouteDoesNotRequireBearerToken(t *testing.T) {
+ 	defer resp.Body.Close()
+ 	require.Equal(t, http.StatusOK, resp.StatusCode, "no Authorization header must still reach the link handler")
+ }
++
++// get sends GET path with "Authorization: Bearer token" (none when token
++// is empty) and returns the status and body.
++func get(t *testing.T, ts *httptest.Server, path, token string) (int, string) {
++	t.Helper()
++	req, err := http.NewRequest(http.MethodGet, ts.URL+path, nil)
++	require.NoError(t, err)
++	if token != "" {
++		req.Header.Set("Authorization", "Bearer "+token)
++	}
++	resp, err := http.DefaultClient.Do(req)
++	require.NoError(t, err)
++	defer func() { _ = resp.Body.Close() }()
++	body, err := io.ReadAll(resp.Body)
++	require.NoError(t, err)
++	return resp.StatusCode, string(body)
++}
++
++// TestNew_MCPRouteNamesTheCaller: every configured token opens /mcp, and
++// the handler learns which caller it is from auth.TokenInfo.UserID — what
++// mcpserver.RestrictTools reads to apply that caller's tool allowlist, and
++// what the SDK binds each MCP session to.
++func TestNew_MCPRouteNamesTheCaller(t *testing.T) {
++	mcpHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		_, _ = w.Write([]byte("caller=" + auth.TokenInfoFromContext(r.Context()).UserID))
++	})
++	noop := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
++	ts := httptest.NewServer(httpserver.New(mcpHandler, noop, noop, []httpserver.Caller{
++		{Name: "default", Token: "miranda-token", Files: true},
++		{Name: "baby-terminal", Token: "terminal-token"},
++	}))
++	t.Cleanup(ts.Close)
++
++	code, body := get(t, ts, "/mcp", "miranda-token")
++	require.Equal(t, http.StatusOK, code)
++	require.Equal(t, "caller=default", body)
++	code, body = get(t, ts, "/mcp", "terminal-token")
++	require.Equal(t, http.StatusOK, code)
++	require.Equal(t, "caller=baby-terminal", body)
++
++	code, _ = get(t, ts, "/mcp", "")
++	require.Equal(t, http.StatusUnauthorized, code, "no Authorization header must be rejected")
++	code, _ = get(t, ts, "/mcp", "terminal-token-but-longer")
++	require.Equal(t, http.StatusUnauthorized, code, "an unknown token must be rejected")
++}
++
++// TestNew_FilesRouteOnlyForUnrestrictedCallers: GET /files/{fileId}
++// serves any document's bytes by id with no per-user check
++// (docs/adr/003-ownership-check-for-files-downloading.md), so a caller
++// restricted to a tool allowlist must not reach it at all.
++func TestNew_FilesRouteOnlyForUnrestrictedCallers(t *testing.T) {
++	fileHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		_, _ = w.Write([]byte("fileId=" + r.PathValue("fileId")))
++	})
++	noop := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
++	ts := httptest.NewServer(httpserver.New(noop, fileHandler, noop, []httpserver.Caller{
++		{Name: "default", Token: "miranda-token", Files: true},
++		{Name: "baby-terminal", Token: "terminal-token"},
++	}))
++	t.Cleanup(ts.Close)
++
++	code, body := get(t, ts, "/files/file_1", "miranda-token")
++	require.Equal(t, http.StatusOK, code)
++	require.Equal(t, "fileId=file_1", body)
++	code, _ = get(t, ts, "/files/file_1", "terminal-token")
++	require.Equal(t, http.StatusForbidden, code)
++}

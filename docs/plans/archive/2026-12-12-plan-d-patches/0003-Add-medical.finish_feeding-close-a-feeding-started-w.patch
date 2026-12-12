@@ -1,0 +1,489 @@
+From b2e6ec4b7b9d1c108c04d92fc8bce0ef755cbb01 Mon Sep 17 00:00:00 2001
+From: Alexander Samusevich <archer.developer@gmail.com>
+Date: Sat, 12 Dec 2026 15:48:37 +0300
+Subject: [PATCH 3/7] Add medical.finish_feeding: close a feeding started
+ without endedAt
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The tool description steers Miranda's model to it for "закончила
+кормить" instead of a second log_feeding; log_feeding now points a
+feeding that has only begun at it. Docs: 15-feeding §3-5, 11-journals
+§1/§6/§8/§11/§16 and the new §21, 01-overview tool lists.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ docs/domain/15-feeding.md           |  15 ++-
+ docs/mcp/01-overview.md             |   9 +-
+ docs/mcp/11-journals.md             |  57 +++++++++-
+ internal/mcpserver/feedings.go      |  66 +++++++++++-
+ internal/mcpserver/feedings_test.go | 156 +++++++++++++++++++++++++---
+ internal/mcpserver/server_test.go   |   2 +-
+ 6 files changed, 281 insertions(+), 24 deletions(-)
+
+diff --git a/docs/domain/15-feeding.md b/docs/domain/15-feeding.md
+index 07870e6..ab5165c 100644
+--- a/docs/domain/15-feeding.md
++++ b/docs/domain/15-feeding.md
+@@ -50,7 +50,7 @@ Knowledge Provider (`../adr/011-journals.md` §2).
+ | `loggedBy` | string | ✅ | Кто записал — например, «кто кормил». |
+ | `type` | enum | ✅ | §2. |
+ | `startedAt` | timestamp | ✅ | Начало, с точностью до минуты. |
+-| `endedAt` | timestamp | ❌ | Конец, не раньше начала и не позже чем через 4 часа. |
++| `endedAt` | timestamp | ❌ | Конец, не раньше начала и не позже чем через 4 часа. Пустой у мгновенной записи (вода, прикорм, бутылочка «съел 90») и у кормления, которое ещё идёт (§4). |
+ | `breastSide` | enum | только `breast` | `left` \| `right` \| `both`. Обязателен и без минут: «покормила из правой» — всё равно кормление из правой. |
+ | `leftMinutes`, `rightMinutes` | integer | ❌ | Только `breast`, 1–120, и только для стороны из `breastSide`. |
+ | `eatenMl` | integer | ❌ | 0–500. `0` — предложили, но не пил; пустое — объём не назван. |
+@@ -73,7 +73,17 @@ Knowledge Provider (`../adr/011-journals.md` §2).
+ - Объёма грудного молока не существует — для груди только число кормлений и минуты.
+ - Кормление, совпадающее с существующим по минуте, типу, количествам и продуктам, повторно не создаётся
+   — то же кормление, записанное вторым родителем, остаётся одним.
+-- Нет записи в Timeline, FTS, Embeddings; нет LLM-обработки; нет редактирования.
++- Нет записи в Timeline, FTS, Embeddings; нет LLM-обработки. Редактирования нет, кроме закрытия через
++  `medical.finish_feeding` (`../mcp/11-journals.md` §21): кормление грудью, сцеженным молоком или смесью
++  можно начать без `endedAt` и без минут/`eatenMl` («начала кормить») и закрыть позже — тот же
++  родитель или другой, голосом через Miranda или в терминале. Закрытие ставит `endedAt` и дописывает
++  названные поля поверх записанных при старте; результат проходит все проверки новой записи. Тип,
++  начало, продукты и `loggedBy` не меняются. Вода и прикорм не закрываются — у них нет длительности.
++- **Открытое кормление** — без `endedAt`, типа `breast`/`expressed_milk`/`formula`, без `leftMinutes`,
++  `rightMinutes` и `eatenMl`. Без `feedingId` закрывается самое позднее открытое, начатое не раньше
++  чем 4 часа назад; более старое — только по `feedingId` и с настоящим `endedAt`.
++- Закрытие атомарно: `UPDATE … WHERE … AND ended_at IS NULL` — из двух одновременных закрытий одного
++  кормления проходит ровно одно, второе получает `INVALID_FEEDING` «already finished».
+ - Реакции (сыпь, рвота) в журнале не хранятся — это `SelfReportedEvent` (`12-self-reported-events.md`).
+   `firstTime` позволяет `medical.ask` связать «новый продукт → сыпь на следующий день».
+ 
+@@ -86,6 +96,7 @@ Knowledge Provider (`../adr/011-journals.md` §2).
+ ```text
+ Add(f Feeding) (Feeding, error)              // кормление и продукты — в одной транзакции
+ Get(id, userId string) (Feeding, error)
++Finish(id, userId string, patch FeedingPatch) (Feeding, error)  // только открытое: ... AND ended_at IS NULL
+ Remove(id, userId string) error              // продукты удаляются каскадом
+ ListByUser(userId string, filter DateRange) ([]Feeding, error)  // старые первыми, с продуктами
+ ```
+diff --git a/docs/mcp/01-overview.md b/docs/mcp/01-overview.md
+index 810ab1d..988a5c7 100644
+--- a/docs/mcp/01-overview.md
++++ b/docs/mcp/01-overview.md
+@@ -233,6 +233,8 @@ medical.delete_fetal_movements
+ 
+ medical.log_feeding
+ 
++medical.finish_feeding
++
+ medical.list_feedings
+ 
+ medical.delete_feeding
+@@ -402,7 +404,7 @@ string, необязательный, по умолчанию равен userId
+ 
+ Идентификатор пользователя, чьи данные требуется получить, если он отличается от `userId`. Используется, когда один член семьи спрашивает о данных другого — например, родитель спрашивает про здоровье ребёнка.
+ 
+-Поддерживается Tools для чтения агрегированных данных — `medical.ask`, `medical.profile`, `medical.timeline`, `medical.planned_actions`, `medical.list_documents`, `medical.list_fetal_movements`, `medical.list_feedings`, `medical.list_diapers`, `medical.list_sleeps`, `medical.list_vital_signs` — и, отдельно, Tools записи `medical.log_event`, `medical.log_fetal_movements`, `medical.log_feeding`, `medical.log_diaper`, `medical.log_sleep`, `medical.finish_sleep`, `medical.log_vital_signs` (см. ниже «Запись в чужую карту»). Не поддерживается у `medical.upload_document`, `medical.reprocess_document`, `medical.decline_planned_action`, `medical.complete_planned_action`, `medical.resolve_diagnosis`, `medical.start_medication`, `medical.complete_medication`.
++Поддерживается Tools для чтения агрегированных данных — `medical.ask`, `medical.profile`, `medical.timeline`, `medical.planned_actions`, `medical.list_documents`, `medical.list_fetal_movements`, `medical.list_feedings`, `medical.list_diapers`, `medical.list_sleeps`, `medical.list_vital_signs` — и, отдельно, Tools записи `medical.log_event`, `medical.log_fetal_movements`, `medical.log_feeding`, `medical.finish_feeding`, `medical.log_diaper`, `medical.log_sleep`, `medical.finish_sleep`, `medical.log_vital_signs` (см. ниже «Запись в чужую карту»). Не поддерживается у `medical.upload_document`, `medical.reprocess_document`, `medical.decline_planned_action`, `medical.complete_planned_action`, `medical.resolve_diagnosis`, `medical.start_medication`, `medical.complete_medication`.
+ 
+ `shared_with` никогда не даёт права изменять, удалять или добавлять чужие данные — только читать.
+ 
+@@ -412,7 +414,7 @@ string, необязательный, по умолчанию равен userId
+ его `shared_with`, см. `../domain/02-user.md` §4, `../adr/011-journals.md` §3) — например, родитель
+ записывает симптом ребёнка, партнёр — шевеления. С ним:
+ 
+-- `medical.log_event`, `medical.log_fetal_movements`, `medical.log_feeding`, `medical.log_diaper`, `medical.log_sleep`, `medical.finish_sleep` и `medical.log_vital_signs` принимают `subjectId` и пишут в его карту;
++- `medical.log_event`, `medical.log_fetal_movements`, `medical.log_feeding`, `medical.finish_feeding`, `medical.log_diaper`, `medical.log_sleep`, `medical.finish_sleep` и `medical.log_vital_signs` принимают `subjectId` и пишут в его карту;
+ - `medical.delete_event`, `medical.delete_fetal_movements`, `medical.delete_feeding`, `medical.delete_diaper`, `medical.delete_sleep` и `medical.delete_vital_sign` находят запись и в картах, где `userId`
+   есть в `writable_with` (владелец определяется по самой записи, как у ресурсных Tools ниже).
+ 
+@@ -519,7 +521,8 @@ string, необязательный, по умолчанию равен userId
+ | `medical.log_fetal_movements` | Запись шевелений плода в журнал |
+ | `medical.list_fetal_movements` | Показ записей журнала шевелений за период (без итогов) |
+ | `medical.delete_fetal_movements` | Удаление записи журнала шевелений |
+-| `medical.log_feeding` | Запись кормлений ребёнка в журнал |
++| `medical.log_feeding` | Запись кормлений ребёнка в журнал (в том числе начатого — без времени окончания) |
++| `medical.finish_feeding` | Закрытие начатого кормления — «закончила кормить» |
+ | `medical.list_feedings` | Показ записей журнала кормлений за период (без итогов) |
+ | `medical.delete_feeding` | Удаление записи журнала кормлений |
+ | `medical.log_diaper` | Запись смен подгузника ребёнка в журнал |
+diff --git a/docs/mcp/11-journals.md b/docs/mcp/11-journals.md
+index 2b34c76..c5dfa9f 100644
+--- a/docs/mcp/11-journals.md
++++ b/docs/mcp/11-journals.md
+@@ -24,7 +24,7 @@
+ 
+ Журналы — высокочастотные однородные записи, которые пользователь вносит сам: десятки в сутки, одна и
+ та же форма, числа вместо текста (см. `../adr/011-journals.md` §2). Журналов четыре: шевеления плода
+-(`../domain/16-fetal-movement.md`, §2–4), кормления ребёнка (`../domain/15-feeding.md`, §8–11),
++(`../domain/16-fetal-movement.md`, §2–4), кормления ребёнка (`../domain/15-feeding.md`, §8–11, §21),
+ подгузники (`../domain/17-diaper.md`, §12–14) и сон (`../domain/18-sleep.md`, §15–20).
+ 
+ В отличие от `medical.log_event` (`07-events.md`):
+@@ -151,7 +151,7 @@
+ |------|----------|
+ | `USER_NOT_FOUND` | Неизвестный пользователь или нет доступа к `subjectId` |
+ | `INVALID_FETAL_MOVEMENTS` | Некорректные поля шевелений: время в будущем или в неизвестном формате, `count`/`windowMinutes` вне диапазона, пустой `entries`, нет `from`/`to` |
+-| `INVALID_FEEDING` | Некорректные поля кормления: неизвестный `type`, поле не своего типа, нет `breastSide`/`foods`, значение вне диапазона, `offeredMl < eatenMl`, время в будущем |
++| `INVALID_FEEDING` | Некорректные поля кормления: неизвестный `type`, поле не своего типа, нет `breastSide`/`foods`, значение вне диапазона, `offeredMl < eatenMl`, время в будущем; у `finish_feeding` ещё — нет открытого кормления, кормление уже закрыто, вода/прикорм (§21) |
+ | `STORAGE_ERROR` | Ошибка хранения |
+ 
+ ---
+@@ -203,6 +203,9 @@
+ Поле не своего типа — ошибка `INVALID_FEEDING`, не молча отброшенное значение. Дробные числа
+ отклоняются схемой. Все записи проверяются до записи первой.
+ 
++Кормление, которое только началось («начала кормить, левая»), записывается без `endedAt` и без ещё
++неизвестных минут/`eatenMl` и закрывается потом `medical.finish_feeding` (§21) — не второй записью.
++
+ ## Ответ
+ 
+ ```json
+@@ -241,6 +244,12 @@
+   → medical.log_feeding(subjectId: kid, entries: [{type: breast, breastSide: both, leftMinutes: 10, rightMinutes: 10, ...},
+                                                    {type: formula, offeredMl: 120, eatenMl: 90, ...}])
+ 
++"начала кормить, левая"
++  → medical.log_feeding(subjectId: kid, entries: [{type: breast, breastSide: left}])   -- открытое кормление
++
++"закончила кормить"  /  "закончила в 6:40"
++  → medical.finish_feeding(subjectId: kid, endedAt: "…T06:40")   -- левая получает минуты от начала до конца
++
+ "дали 3 ложки кабачка, первый раз"
+   → medical.log_feeding(entries: [{type: solids, foods: [{food: "кабачок", firstTime: true}], note: "3 ложки"}])
+ 
+@@ -374,8 +383,9 @@
+ 
+ # 16. Tool: medical.finish_sleep
+ 
+-Закрывает открытый сон ребёнка — отметка «проснулся». Одно из двух исключений из правила журналов «без
+-редактирования», второе — `medical.edit_last_sleep` (§17; `../adr/013-diaper-and-sleep-journals.md` §4.2).
++Закрывает открытый сон ребёнка — отметка «проснулся». Одно из исключений из правила журналов «без
++редактирования», другие — `medical.edit_last_sleep` (§17; `../adr/013-diaper-and-sleep-journals.md` §4.2) и
++`medical.finish_feeding` (§21).
+ 
+ | Поле | Тип | Обязательно | Описание |
+ |------|-----|-------------|----------|
+@@ -467,3 +477,42 @@
+   → medical.log_event(subjectId: kid) — симптом, не журнал
+ ```
+ 
++---
++
++# 21. Tool: medical.finish_feeding
++
++Закрывает кормление, которое ещё идёт, — «закончила кормить». Кормление начато `medical.log_feeding` без
++`endedAt` (§8) голосом через Miranda или в терминале; закрыть его может любой из `writable_with`, не только
++тот, кто начал. Описание инструмента прямо направляет модель Miranda сюда вместо повторного
++`medical.log_feeding`, который сохранил бы второе кормление.
++
++| Поле | Тип | Обязательно | Описание |
++|------|-----|-------------|----------|
++| `userId` | string | ✅ | Кто закрывает. |
++| `subjectId` | string | ❌ | Чей журнал. Требует `writable_with`. |
++| `feedingId` | string | ❌ | Какое кормление. По умолчанию — самое позднее **открытое** (`../domain/15-feeding.md` §4: без `endedAt`, `breast`/`expressed_milk`/`formula`, без `leftMinutes`/`rightMinutes`/`eatenMl`), начатое не раньше чем 4 часа назад. |
++| `endedAt` | string | ❌ | Когда закончили (местное время или RFC 3339). По умолчанию — сейчас. |
++| `breastSide` | enum | ❌ | Только `breast`: `left` \| `right` \| `both`, если сторона изменилась. |
++| `leftMinutes`, `rightMinutes` | integer | ❌ | Только `breast`, 1–120. |
++| `eatenMl`, `offeredMl` | integer | ❌ | Только `expressed_milk`/`formula`, 0–500, `eatenMl` ≤ `offeredMl`. |
++| `formulaName` | string | ❌ | Только `formula`. |
++| `note` | string | ❌ | Заменяет заметку, записанную при старте. |
++
++Ответ — закрытое кормление в форме одной записи §8 (без `duplicate`).
++
++Правила:
++
++- Названные поля заменяют записанные при старте, остальные остаются; итог проверяется всеми правилами §8
++  (поля по типу, диапазоны, `eatenMl` ≤ `offeredMl`), а `endedAt` — не раньше начала, не позже чем через
++  4 часа после него и не в будущем.
++- Одна сторона груди без минут — этой стороне ставится всё время от начала до `endedAt` (1–120 мин).
++  `both` требует обе минуты: деление между сторонами не угадывается.
++- Проверки на повтор нет; LLM и пересборки профиля нет; `type`, `startedAt`, продукты и `loggedBy` не
++  меняются.
++- Запись — `UPDATE … WHERE id = ? AND user_id = ? AND ended_at IS NULL`: из двух одновременных закрытий
++  одного кормления проходит ровно одно, второе получает «already finished».
++
++Ошибка `INVALID_FEEDING` — нет открытого кормления (если известны оба времени — `medical.log_feeding` с
++`startedAt` и `endedAt`); кормление уже закрыто; вода или прикорм; итог не проходит проверки §8. Чужой или
++несуществующий `feedingId` — одна и та же ошибка «no open feeding», без указания причины. Без права записи
++— `USER_NOT_FOUND`, как у `log_feeding`. Отказ оставляет кормление открытым.
+diff --git a/internal/mcpserver/feedings.go b/internal/mcpserver/feedings.go
+index 924edb7..4cf8373 100644
+--- a/internal/mcpserver/feedings.go
++++ b/internal/mcpserver/feedings.go
+@@ -14,7 +14,8 @@ import (
+ )
+ 
+ // Feeding journal tools (docs/adr/011-journals.md §5, docs/mcp/11-journals.md).
+-// Same shape and access rules as fetal_movements.go.
++// Same shape and access rules as fetal_movements.go, plus
++// medical.finish_feeding for a feeding started open (docs/mcp/11-journals.md §21).
+ 
+ const (
+ 	defaultFeedingListLimit = 50
+@@ -34,9 +35,25 @@ func registerFeedingTools(server *mcp.Server, pl *pipeline.Pipeline, gate *userG
+ 			"names: the plain product in the nominative singular (\"кабачок\", not \"пюре из кабачка Gerber\"; the brand goes in " +
+ 			"note); firstTime=true only if the user says it's the first time. startedAt is the time the user named, not the " +
+ 			"time of the message. Symptoms or reactions (rash, vomiting, refusing to eat with a fever) are not stored here — " +
+-			"log them with medical.log_event. Re-sending an identical entry is safe: it comes back with duplicate=true.",
++			"log them with medical.log_event. Re-sending an identical entry is safe: it comes back with duplicate=true. A " +
++			"breast or bottle feeding that has only just begun (\"начала кормить, левая грудь\", \"дала бутылочку 120\") is " +
++			"logged without endedAt and without the minutes/eatenMl that aren't known yet, and closed later with " +
++			"medical.finish_feeding — never log it a second time when it ends.",
+ 	}, logFeedingHandler(pl, gate, locations, logger))
+ 
++	mcp.AddTool(server, &mcp.Tool{
++		Name: "medical.finish_feeding",
++		Description: "Closes a feeding that is still going — a breast, expressed_milk or formula feeding logged with " +
++			"medical.log_feeding without endedAt (by voice or in the baby terminal) — when the user says it is over: " +
++			"\"закончила кормить\", \"покормила, левая 15 минут\", \"допил 90 из 120\". Use this tool for it instead of logging it again " +
++			"with medical.log_feeding, which would store a second feeding. Without feedingId it closes the baby's most recent " +
++			"unfinished feeding started within the last 4 hours. endedAt is the time the user named (omit for right now). Give " +
++			"only what the user said, with log_feeding's units: breastSide if it changed (both), leftMinutes/rightMinutes, " +
++			"eatenMl/offeredMl in ml, formulaName, note. For one breast side without minutes the service records the elapsed " +
++			"time; for both sides it needs both minutes. Fails with INVALID_FEEDING if there is no open feeding (then, if the " +
++			"user gives both times, log the whole feeding with medical.log_feeding) or it is already finished.",
++	}, finishFeedingHandler(pl, gate, locations, logger))
++
+ 	mcp.AddTool(server, &mcp.Tool{
+ 		Name: "medical.list_feedings",
+ 		Description: "Shows feeding journal entries for a period, newest first — for \"покажи кормления за сегодня\" or \"когда он " +
+@@ -167,6 +184,51 @@ func logFeedingHandler(pl *pipeline.Pipeline, gate *userGate, locations map[stri
+ 	}
+ }
+ 
++// --- medical.finish_feeding ---
++
++type FinishFeedingInput struct {
++	UserID       string `json:"userId" jsonschema:"Who is finishing the feeding."`
++	SubjectID    string `json:"subjectId,omitempty" jsonschema:"Whose journal — normally the baby's user_id (e.g. \"kid\"), never a display name. Requires the caller in their writable_with. Omit only for the caller's own journal."`
++	FeedingID    string `json:"feedingId,omitempty" jsonschema:"The feeding to finish, as returned by medical.log_feeding or medical.list_feedings. Omit for the baby's most recent unfinished feeding started within the last 4 hours."`
++	EndedAt      string `json:"endedAt,omitempty" jsonschema:"When the feeding ended: local time YYYY-MM-DDTHH:MM (in the baby's timezone), or RFC 3339 with an offset. The time the user named, not the time of the message. Omit only for right now."`
++	BreastSide   string `json:"breastSide,omitempty" jsonschema:"breast only: left, right or both — only if it differs from the side the feeding was started with."`
++	LeftMinutes  *int   `json:"leftMinutes,omitempty" jsonschema:"breast only: minutes on the left breast, integer, only if stated."`
++	RightMinutes *int   `json:"rightMinutes,omitempty" jsonschema:"breast only: minutes on the right breast, integer, only if stated."`
++	EatenMl      *int   `json:"eatenMl,omitempty" jsonschema:"expressed_milk, formula: ml actually drunk, integer, only if stated in ml. 0 if the baby refused."`
++	OfferedMl    *int   `json:"offeredMl,omitempty" jsonschema:"expressed_milk, formula: ml in the bottle, integer, only if stated."`
++	FormulaName  string `json:"formulaName,omitempty" jsonschema:"formula only: the formula's name/brand, if stated."`
++	Note         string `json:"note,omitempty" jsonschema:"Anything that didn't fit the fields, in the user's own words. Replaces the note the feeding was started with."`
++}
++
++func finishFeedingHandler(pl *pipeline.Pipeline, gate *userGate, locations map[string]*time.Location, logger *slog.Logger) mcp.ToolHandlerFor[FinishFeedingInput, FeedingOutput] {
++	return func(ctx context.Context, _ *mcp.CallToolRequest, in FinishFeedingInput) (*mcp.CallToolResult, FeedingOutput, error) {
++		subjectID, err := gate.resolveWritableSubject(in.UserID, in.SubjectID)
++		if err != nil {
++			return nil, FeedingOutput{}, err
++		}
++		loc := subjectLocation(locations, subjectID)
++		ended, ok := parseOptionalJournalTime(in.EndedAt, loc)
++		if !ok {
++			return nil, FeedingOutput{}, mcpError(codeInvalidFeeding, "endedAt must be YYYY-MM-DDTHH:MM (local time) or RFC 3339 with an offset, got %q", in.EndedAt)
++		}
++		done, err := pl.FinishFeeding(ctx, subjectID, pipeline.FeedingFinish{
++			FeedingID: in.FeedingID, EndedAt: ended, BreastSide: in.BreastSide,
++			LeftMinutes: in.LeftMinutes, RightMinutes: in.RightMinutes, EatenMl: in.EatenMl, OfferedMl: in.OfferedMl,
++			FormulaName: in.FormulaName, Note: in.Note,
++		})
++		if err != nil {
++			if errors.Is(err, pipeline.ErrInvalidFeeding) {
++				return nil, FeedingOutput{}, mcpError(codeInvalidFeeding, "%v", err)
++			}
++			logger.Error("finish_feeding failed", "userId", in.UserID, "subjectId", subjectID, "error", err)
++			return nil, FeedingOutput{}, mcpError(codeStorageError, "%v", err)
++		}
++		logger.Info("finish_feeding", "userId", in.UserID, "subjectId", subjectID, "feedingId", done.ID)
++		// Content deliberately left nil — see events.go's logEventHandler.
++		return nil, feedingOutput(done, loc), nil
++	}
++}
++
+ // --- medical.list_feedings ---
+ 
+ type ListFeedingsInput struct {
+diff --git a/internal/mcpserver/feedings_test.go b/internal/mcpserver/feedings_test.go
+index 361057a..5f56bca 100644
+--- a/internal/mcpserver/feedings_test.go
++++ b/internal/mcpserver/feedings_test.go
+@@ -1,6 +1,8 @@
+ package mcpserver_test
+ 
+ import (
++	"context"
++	"strings"
+ 	"testing"
+ 	"time"
+ 
+@@ -12,18 +14,20 @@ import (
+ )
+ 
+ type feedingOut struct {
+-	FeedingID   string `json:"feedingId"`
+-	Type        string `json:"type"`
+-	StartedAt   string `json:"startedAt"`
+-	BreastSide  string `json:"breastSide"`
+-	LeftMinutes *int   `json:"leftMinutes"`
+-	EatenMl     *int   `json:"eatenMl"`
+-	OfferedMl   *int   `json:"offeredMl"`
+-	FormulaName string `json:"formulaName"`
+-	Note        string `json:"note"`
+-	LoggedBy    string `json:"loggedBy"`
+-	Duplicate   bool   `json:"duplicate"`
+-	Foods       []struct {
++	FeedingID    string `json:"feedingId"`
++	Type         string `json:"type"`
++	StartedAt    string `json:"startedAt"`
++	EndedAt      string `json:"endedAt"`
++	BreastSide   string `json:"breastSide"`
++	LeftMinutes  *int   `json:"leftMinutes"`
++	RightMinutes *int   `json:"rightMinutes"`
++	EatenMl      *int   `json:"eatenMl"`
++	OfferedMl    *int   `json:"offeredMl"`
++	FormulaName  string `json:"formulaName"`
++	Note         string `json:"note"`
++	LoggedBy     string `json:"loggedBy"`
++	Duplicate    bool   `json:"duplicate"`
++	Foods        []struct {
+ 		Food      string `json:"food"`
+ 		EatenG    *int   `json:"eatenG"`
+ 		FirstTime bool   `json:"firstTime"`
+@@ -134,3 +138,131 @@ func TestServer_Feedings_AccessRules(t *testing.T) {
+ 	badType := callTool(t, session, "medical.list_feedings", map[string]any{"userId": "mom", "subjectId": "kid", "from": day, "to": day, "type": "juice"})
+ 	require.True(t, badType.IsError)
+ }
++
++func TestServer_FinishFeeding_OtherParentFinishesTheStartedFeeding(t *testing.T) {
++	session := newTestSession(t, llmtest.New("fake"), feedingUsers())
++	day := yesterdayMinsk()
++
++	started := requireContentMirrorsStructured[feedingsOut](t, callTool(t, session, "medical.log_feeding", map[string]any{
++		"userId": "mom", "subjectId": "kid",
++		"entries": []map[string]any{{"type": "breast", "startedAt": day + "T06:00", "breastSide": "left"}},
++	}))
++	require.Empty(t, started.Entries[0].EndedAt, "started without endedAt: an open feeding")
++
++	result := callTool(t, session, "medical.finish_feeding", map[string]any{
++		"userId": "dad", "subjectId": "kid", "feedingId": started.Entries[0].FeedingID, "endedAt": day + "T06:25",
++	})
++	require.False(t, result.IsError, "%v", result.Content)
++	done := requireContentMirrorsStructured[feedingOut](t, result)
++	require.Equal(t, started.Entries[0].FeedingID, done.FeedingID)
++	require.Equal(t, day+" 06:25", done.EndedAt, "local time echoed back in the baby's timezone")
++	require.Equal(t, 25, *done.LeftMinutes, "one side without minutes: the elapsed time")
++	require.Equal(t, "mom", done.LoggedBy, "loggedBy stays whoever started it")
++
++	again := callTool(t, session, "medical.finish_feeding", map[string]any{
++		"userId": "mom", "subjectId": "kid", "feedingId": started.Entries[0].FeedingID, "endedAt": day + "T06:30",
++	})
++	require.True(t, again.IsError)
++	require.Contains(t, errorText(again), "INVALID_FEEDING")
++	require.Contains(t, errorText(again), "already finished")
++}
++
++func TestServer_FinishFeeding_DefaultsToTheLatestOpenFeeding(t *testing.T) {
++	session := newTestSession(t, llmtest.New("fake"), feedingUsers())
++	start := time.Now().Add(-30 * time.Minute).Format(time.RFC3339)
++	started := requireContentMirrorsStructured[feedingsOut](t, callTool(t, session, "medical.log_feeding", map[string]any{
++		"userId": "mom", "subjectId": "kid",
++		"entries": []map[string]any{{"type": "formula", "startedAt": start, "offeredMl": 120, "formulaName": "Nutrilon 1"}},
++	}))
++
++	done := requireContentMirrorsStructured[feedingOut](t, callTool(t, session, "medical.finish_feeding", map[string]any{
++		"userId": "dad", "subjectId": "kid", "eatenMl": 90,
++	}))
++	require.Equal(t, started.Entries[0].FeedingID, done.FeedingID)
++	require.NotEmpty(t, done.EndedAt, "endedAt defaults to now")
++	require.Equal(t, 90, *done.EatenMl)
++	require.Equal(t, 120, *done.OfferedMl)
++
++	none := callTool(t, session, "medical.finish_feeding", map[string]any{"userId": "dad", "subjectId": "kid"})
++	require.True(t, none.IsError)
++	require.Contains(t, errorText(none), "INVALID_FEEDING")
++	require.Contains(t, errorText(none), "no open feeding")
++}
++
++func TestServer_FinishFeeding_RejectsWrongShape(t *testing.T) {
++	session := newTestSession(t, llmtest.New("fake"), feedingUsers())
++	day := yesterdayMinsk()
++	logged := requireContentMirrorsStructured[feedingsOut](t, callTool(t, session, "medical.log_feeding", map[string]any{
++		"userId": "mom", "subjectId": "kid",
++		"entries": []map[string]any{
++			{"type": "water", "startedAt": day + "T10:00", "eatenMl": 20},
++			{"type": "breast", "startedAt": day + "T11:00", "breastSide": "left"},
++		},
++	}))
++	water, breast := logged.Entries[0].FeedingID, logged.Entries[1].FeedingID
++
++	for name, args := range map[string]map[string]any{
++		"water":            {"feedingId": water, "endedAt": day + "T10:05"},
++		"both, no minutes": {"feedingId": breast, "endedAt": day + "T11:20", "breastSide": "both"},
++		"ml on breast":     {"feedingId": breast, "endedAt": day + "T11:20", "eatenMl": 60},
++		"unparseable time": {"feedingId": breast, "endedAt": "в 11:20"},
++		"end before start": {"feedingId": breast, "endedAt": day + "T10:59"},
++	} {
++		args["userId"], args["subjectId"] = "mom", "kid"
++		result := callTool(t, session, "medical.finish_feeding", args)
++		require.True(t, result.IsError, name)
++		require.Contains(t, errorText(result), "INVALID_FEEDING", name)
++	}
++}
++
++// TestServer_FinishFeeding_UserIsolation is S-18: finishing needs the
++// caller in the baby's writable_with, exactly like log_feeding, and a
++// feeding from another card is indistinguishable from one that doesn't
++// exist — neither the refusal nor the error text reveals it.
++func TestServer_FinishFeeding_UserIsolation(t *testing.T) {
++	users := append(feedingUsers(), config.UserConfig{ID: "neighbor"},
++		config.UserConfig{ID: "neighbor_kid", SharedWith: []string{"neighbor"}, WritableWith: []string{"neighbor"}})
++	session := newTestSession(t, llmtest.New("fake"), users)
++	day := yesterdayMinsk()
++	started := requireContentMirrorsStructured[feedingsOut](t, callTool(t, session, "medical.log_feeding", map[string]any{
++		"userId": "mom", "subjectId": "kid",
++		"entries": []map[string]any{{"type": "breast", "startedAt": day + "T06:00", "breastSide": "right"}},
++	}))
++	id := started.Entries[0].FeedingID
++
++	readOnly := callTool(t, session, "medical.finish_feeding", map[string]any{"userId": "grandma", "subjectId": "kid", "feedingId": id, "endedAt": day + "T06:20"})
++	require.True(t, readOnly.IsError, "shared_with alone must not allow finishing")
++	require.Contains(t, errorText(readOnly), "USER_NOT_FOUND")
++
++	stranger := callTool(t, session, "medical.finish_feeding", map[string]any{"userId": "stranger", "subjectId": "kid", "feedingId": id, "endedAt": day + "T06:20"})
++	require.True(t, stranger.IsError)
++	require.Contains(t, errorText(stranger), "USER_NOT_FOUND")
++
++	foreign := callTool(t, session, "medical.finish_feeding", map[string]any{"userId": "neighbor", "subjectId": "neighbor_kid", "feedingId": id, "endedAt": day + "T06:20"})
++	missing := callTool(t, session, "medical.finish_feeding", map[string]any{"userId": "neighbor", "subjectId": "neighbor_kid", "feedingId": "feed_missing", "endedAt": day + "T06:20"})
++	require.True(t, foreign.IsError)
++	require.Contains(t, errorText(foreign), "INVALID_FEEDING")
++	require.Equal(t, strings.Replace(errorText(missing), "feed_missing", id, 1), errorText(foreign),
++		"another card's feeding must read exactly like an unknown id")
++
++	list := requireContentMirrorsStructured[feedingsOut](t, callTool(t, session, "medical.list_feedings", map[string]any{
++		"userId": "mom", "subjectId": "kid", "from": day, "to": day}))
++	require.Empty(t, list.Entries[0].EndedAt, "no refused call closed the feeding")
++	require.Nil(t, list.Entries[0].RightMinutes)
++}
++
++// TestServer_FinishFeeding_DescriptionSteersMiranda is S-20: Miranda's
++// model only knows the tools by their descriptions, so "закончила
++// кормить" must lead to finish_feeding, not to a second log_feeding.
++func TestServer_FinishFeeding_DescriptionSteersMiranda(t *testing.T) {
++	session := newTestSession(t, llmtest.New("fake"), feedingUsers())
++	tools, err := session.ListTools(context.Background(), nil)
++	require.NoError(t, err)
++	descriptions := map[string]string{}
++	for _, tool := range tools.Tools {
++		descriptions[tool.Name] = tool.Description
++	}
++	require.Contains(t, descriptions["medical.finish_feeding"], "закончила кормить")
++	require.Contains(t, descriptions["medical.finish_feeding"], "instead of logging it again with medical.log_feeding")
++	require.Contains(t, descriptions["medical.log_feeding"], "medical.finish_feeding", "log_feeding points a started feeding at finish_feeding")
++}
+diff --git a/internal/mcpserver/server_test.go b/internal/mcpserver/server_test.go
+index ac07f9e..c848c58 100644
+--- a/internal/mcpserver/server_test.go
++++ b/internal/mcpserver/server_test.go
+@@ -150,7 +150,7 @@ func TestServer_ListsAllRegisteredTools(t *testing.T) {
+ 		"medical.log_event", "medical.delete_event", "medical.decline_planned_action", "medical.complete_planned_action", "medical.resolve_diagnosis",
+ 		"medical.ask", "medical.profile", "medical.timeline", "medical.planned_actions",
+ 		"medical.log_fetal_movements", "medical.list_fetal_movements", "medical.delete_fetal_movements",
+-		"medical.log_feeding", "medical.list_feedings", "medical.delete_feeding",
++		"medical.log_feeding", "medical.finish_feeding", "medical.list_feedings", "medical.delete_feeding",
+ 		"medical.log_diaper", "medical.list_diapers", "medical.delete_diaper",
+ 		"medical.log_sleep", "medical.finish_sleep", "medical.edit_last_sleep", "medical.list_sleeps", "medical.delete_sleep",
+ 		"medical.log_vital_signs", "medical.list_vital_signs", "medical.delete_vital_sign",

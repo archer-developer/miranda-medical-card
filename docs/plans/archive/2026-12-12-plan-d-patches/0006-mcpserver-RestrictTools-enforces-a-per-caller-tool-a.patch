@@ -1,0 +1,411 @@
+From 984de3f0baa618e014d784eccc1a4b0def70b218 Mon Sep 17 00:00:00 2001
+From: Alexander Samusevich <archer.developer@gmail.com>
+Date: Sat, 12 Dec 2026 15:53:09 +0300
+Subject: [PATCH 6/7] mcpserver: RestrictTools enforces a per-caller tool
+ allowlist
+
+tools/list shows a caller only its tools; tools/call of any other tool
+returns FORBIDDEN_TOOL without running it; a caller missing from the
+ToolAccess gets nothing; an unknown tool name is a startup error.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ internal/mcpserver/access.go      | 144 +++++++++++++++++++++++++++
+ internal/mcpserver/access_test.go | 157 ++++++++++++++++++++++++++++++
+ internal/mcpserver/errors.go      |   3 +
+ internal/mcpserver/server_test.go |  47 +++++----
+ 4 files changed, 330 insertions(+), 21 deletions(-)
+ create mode 100644 internal/mcpserver/access.go
+ create mode 100644 internal/mcpserver/access_test.go
+
+diff --git a/internal/mcpserver/access.go b/internal/mcpserver/access.go
+new file mode 100644
+index 0000000..5e5bb5f
+--- /dev/null
++++ b/internal/mcpserver/access.go
+@@ -0,0 +1,144 @@
++package mcpserver
++
++import (
++	"context"
++	"fmt"
++	"log/slog"
++
++	"github.com/modelcontextprotocol/go-sdk/mcp"
++)
++
++// ToolAccess is the per-caller tool allowlist (config auth.tokens[]
++// allowed_tools, docs/mcp/01-overview.md §5): caller name — the
++// httpserver.Caller name that reaches every request as
++// auth.TokenInfo.UserID — to the tools it may use. A nil or empty list
++// allows every tool (Miranda's legacy token). A caller missing from the
++// map may use none: anything that reaches the server without a known
++// caller is refused rather than trusted.
++type ToolAccess map[string][]string
++
++// The MCP methods RestrictTools filters; the go-sdk keeps its own
++// constants for them unexported.
++const (
++	methodListTools = "tools/list"
++	methodCallTool  = "tools/call"
++)
++
++// RestrictTools enforces access on every request server receives:
++// tools/list shows a caller only its tools, and tools/call of any other
++// tool returns the tool error FORBIDDEN_TOOL without running it. Call it
++// once, after New registered every tool. It installs nothing and returns
++// an error if access names a tool server doesn't register — a typo in
++// allowed_tools must stop the service at startup, not silently hide a
++// tool from the caller that needs it. A nil logger falls back to
++// slog.Default().
++func RestrictTools(server *mcp.Server, access ToolAccess, logger *slog.Logger) error {
++	if logger == nil {
++		logger = slog.Default()
++	}
++	registered, err := registeredTools(server)
++	if err != nil {
++		return err
++	}
++	// allowed[caller] == nil means every tool; a caller absent from it,
++	// none.
++	allowed := make(map[string]map[string]bool, len(access))
++	for caller, tools := range access {
++		if len(tools) == 0 {
++			allowed[caller] = nil
++			continue
++		}
++		set := make(map[string]bool, len(tools))
++		for _, tool := range tools {
++			if !registered[tool] {
++				return fmt.Errorf("mcpserver: caller %q: allowed_tools names %q, which is not a registered tool", caller, tool)
++			}
++			set[tool] = true
++		}
++		allowed[caller] = set
++	}
++	server.AddReceivingMiddleware(toolAllowlist(allowed, logger))
++	return nil
++}
++
++func toolAllowlist(allowed map[string]map[string]bool, logger *slog.Logger) mcp.Middleware {
++	return func(next mcp.MethodHandler) mcp.MethodHandler {
++		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
++			if method != methodListTools && method != methodCallTool {
++				return next(ctx, method, req)
++			}
++			caller := ""
++			if extra := req.GetExtra(); extra != nil && extra.TokenInfo != nil {
++				caller = extra.TokenInfo.UserID
++			}
++			tools, known := allowed[caller]
++			if known && tools == nil {
++				return next(ctx, method, req)
++			}
++
++			if method == methodListTools {
++				res, err := next(ctx, method, req)
++				if err != nil {
++					return res, err
++				}
++				list, ok := res.(*mcp.ListToolsResult)
++				if !ok {
++					return nil, fmt.Errorf("mcpserver: tools/list returned %T", res)
++				}
++				filtered := *list
++				filtered.Tools = nil
++				for _, tool := range list.Tools {
++					if tools[tool.Name] {
++						filtered.Tools = append(filtered.Tools, tool)
++					}
++				}
++				if filtered.Tools == nil {
++					filtered.Tools = []*mcp.Tool{} // "tools" is required on the wire, never null
++				}
++				return &filtered, nil
++			}
++
++			call, ok := req.(*mcp.CallToolRequest)
++			if !ok {
++				return nil, fmt.Errorf("mcpserver: tools/call request is %T", req)
++			}
++			if tools[call.Params.Name] {
++				return next(ctx, method, req)
++			}
++			logger.Warn("tool call refused by the caller's allowlist", "caller", caller, "tool", call.Params.Name)
++			// The same shape as every other tool error (see mcpError):
++			// IsError plus the JSON {code, message} as text.
++			return &mcp.CallToolResult{
++				IsError: true,
++				Content: []mcp.Content{&mcp.TextContent{Text: mcpError(codeForbiddenTool, "tool %q is not allowed for this token", call.Params.Name).Error()}},
++			}, nil
++		}
++	}
++}
++
++// registeredTools lists server's tools the way a client sees them, over an
++// in-memory session — the go-sdk has no exported registry to read. Called
++// before the allowlist middleware is installed, so it sees every tool.
++func registeredTools(server *mcp.Server) (map[string]bool, error) {
++	ctx := context.Background()
++	serverTransport, clientTransport := mcp.NewInMemoryTransports()
++	serverSession, err := server.Connect(ctx, serverTransport, nil)
++	if err != nil {
++		return nil, fmt.Errorf("mcpserver: list registered tools: %w", err)
++	}
++	defer func() { _ = serverSession.Close() }()
++	clientSession, err := mcp.NewClient(&mcp.Implementation{Name: serverName + "-tool-registry"}, nil).Connect(ctx, clientTransport, nil)
++	if err != nil {
++		return nil, fmt.Errorf("mcpserver: list registered tools: %w", err)
++	}
++	defer func() { _ = clientSession.Close() }()
++
++	names := map[string]bool{}
++	for tool, err := range clientSession.Tools(ctx, nil) {
++		if err != nil {
++			return nil, fmt.Errorf("mcpserver: list registered tools: %w", err)
++		}
++		names[tool.Name] = true
++	}
++	return names, nil
++}
+diff --git a/internal/mcpserver/access_test.go b/internal/mcpserver/access_test.go
+new file mode 100644
+index 0000000..4f87902
+--- /dev/null
++++ b/internal/mcpserver/access_test.go
+@@ -0,0 +1,157 @@
++package mcpserver_test
++
++import (
++	"context"
++	"net/http"
++	"net/http/httptest"
++	"slices"
++	"strings"
++	"testing"
++
++	"github.com/modelcontextprotocol/go-sdk/mcp"
++	"github.com/stretchr/testify/require"
++
++	"github.com/archer-developer/miranda-llm/llmtest"
++
++	"github.com/archer-developer/miranda-medical-card/internal/httpserver"
++	"github.com/archer-developer/miranda-medical-card/internal/mcpserver"
++)
++
++// terminalTools is the baby terminal's allowlist (its spec §3.4): the
++// deterministic journal and card-reading tools, nothing that calls an LLM
++// or touches documents.
++var terminalTools = []string{
++	"medical.log_feeding", "medical.finish_feeding", "medical.list_feedings", "medical.delete_feeding",
++	"medical.log_diaper", "medical.list_diapers", "medical.delete_diaper",
++	"medical.log_sleep", "medical.finish_sleep", "medical.list_sleeps", "medical.delete_sleep",
++	"medical.profile", "medical.planned_actions", "medical.list_vital_signs",
++}
++
++// bearer adds one caller's token to every request, as a real MCP client
++// configured with that token would.
++type bearer string
++
++func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
++	r = r.Clone(r.Context())
++	r.Header.Set("Authorization", "Bearer "+string(b))
++	return http.DefaultTransport.RoundTrip(r)
++}
++
++// newRestrictedHTTPServer serves a real server over Streamable HTTP behind
++// httpserver.New, the way main wires it: Miranda's legacy token
++// ("default", every tool), the terminal's token (terminalTools), and a
++// token whose caller is missing from the ToolAccess on purpose.
++func newRestrictedHTTPServer(t *testing.T) *httptest.Server {
++	t.Helper()
++	server, _ := newTestServer(t, llmtest.New("fake"), feedingUsers())
++	require.NoError(t, mcpserver.RestrictTools(server, mcpserver.ToolAccess{
++		"default":       nil,
++		"baby-terminal": terminalTools,
++	}, nil))
++	noop := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
++	ts := httptest.NewServer(httpserver.New(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil), noop, noop,
++		[]httpserver.Caller{
++			{Name: "default", Token: "miranda-token", Files: true},
++			{Name: "baby-terminal", Token: "terminal-token"},
++			{Name: "orphan", Token: "orphan-token"},
++		}))
++	t.Cleanup(ts.Close)
++	return ts
++}
++
++func connectAs(t *testing.T, ts *httptest.Server, token string) *mcp.ClientSession {
++	t.Helper()
++	transport := &mcp.StreamableClientTransport{Endpoint: ts.URL + "/mcp", HTTPClient: &http.Client{Transport: bearer(token)}}
++	session, err := mcp.NewClient(&mcp.Implementation{Name: "access-test"}, nil).Connect(context.Background(), transport, nil)
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = session.Close() })
++	return session
++}
++
++func toolNames(t *testing.T, session *mcp.ClientSession) []string {
++	t.Helper()
++	result, err := session.ListTools(context.Background(), nil)
++	require.NoError(t, err)
++	var names []string
++	for _, tool := range result.Tools {
++		names = append(names, tool.Name)
++	}
++	return names
++}
++
++// TestRestrictTools_ListShowsOnlyTheCallersTools is S-19's tools/list half,
++// plus backward compatibility: the legacy token still sees every tool.
++func TestRestrictTools_ListShowsOnlyTheCallersTools(t *testing.T) {
++	ts := newRestrictedHTTPServer(t)
++
++	require.ElementsMatch(t, terminalTools, toolNames(t, connectAs(t, ts, "terminal-token")))
++
++	all := toolNames(t, connectAs(t, ts, "miranda-token"))
++	require.Contains(t, all, "medical.ask")
++	require.Contains(t, all, "medical.upload_document")
++	require.Greater(t, len(all), len(terminalTools))
++
++	require.Empty(t, toolNames(t, connectAs(t, ts, "orphan-token")), "a caller missing from the ToolAccess gets nothing")
++}
++
++// TestRestrictTools_CallOutsideTheListIsForbidden is S-19's tools/call
++// half: every registered tool outside the terminal's list — the LLM tools,
++// documents, files, events — fails with FORBIDDEN_TOOL before its handler
++// runs, while the listed ones and the legacy token work as before.
++func TestRestrictTools_CallOutsideTheListIsForbidden(t *testing.T) {
++	ts := newRestrictedHTTPServer(t)
++	terminal := connectAs(t, ts, "terminal-token")
++	miranda := connectAs(t, ts, "miranda-token")
++
++	forbidden := 0
++	for _, name := range toolNames(t, miranda) {
++		if slices.Contains(terminalTools, name) {
++			continue
++		}
++		result := callTool(t, terminal, name, map[string]any{"userId": "mom"})
++		require.True(t, result.IsError, name)
++		require.Contains(t, errorText(result), "FORBIDDEN_TOOL", name)
++		forbidden++
++	}
++	require.Greater(t, forbidden, 10, "the check above must actually have covered the non-terminal tools")
++
++	day := yesterdayMinsk()
++	logged := callTool(t, terminal, "medical.log_feeding", map[string]any{"userId": "mom", "subjectId": "kid",
++		"entries": []map[string]any{{"type": "breast", "startedAt": day + "T06:00", "breastSide": "left"}}})
++	require.False(t, logged.IsError, "%v", logged.Content)
++
++	timeline := callTool(t, miranda, "medical.timeline", map[string]any{"userId": "mom"})
++	require.False(t, strings.Contains(errorText(timeline), "FORBIDDEN_TOOL"), "the legacy token keeps every tool")
++	orphan := callTool(t, connectAs(t, ts, "orphan-token"), "medical.list_feedings", map[string]any{"userId": "mom"})
++	require.True(t, orphan.IsError)
++	require.Contains(t, errorText(orphan), "FORBIDDEN_TOOL")
++}
++
++// TestRestrictTools_SessionIsBoundToItsToken: the allowlist would mean
++// nothing if a restricted token could continue an MCP session another,
++// unrestricted token opened. The go-sdk refuses that because every
++// session remembers the caller name (auth.TokenInfo.UserID) it was opened
++// with.
++func TestRestrictTools_SessionIsBoundToItsToken(t *testing.T) {
++	ts := newRestrictedHTTPServer(t)
++	miranda := connectAs(t, ts, "miranda-token")
++
++	req, err := http.NewRequest(http.MethodPost, ts.URL+"/mcp",
++		strings.NewReader(`{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"medical.timeline","arguments":{"userId":"mom"}}}`))
++	require.NoError(t, err)
++	req.Header.Set("Authorization", "Bearer terminal-token")
++	req.Header.Set("Content-Type", "application/json")
++	req.Header.Set("Accept", "application/json, text/event-stream")
++	req.Header.Set("Mcp-Session-Id", miranda.ID())
++	resp, err := http.DefaultClient.Do(req)
++	require.NoError(t, err)
++	defer func() { _ = resp.Body.Close() }()
++	require.Equal(t, http.StatusForbidden, resp.StatusCode)
++}
++
++func TestRestrictTools_RejectsUnknownToolNames(t *testing.T) {
++	server, _ := newTestServer(t, llmtest.New("fake"), feedingUsers())
++	err := mcpserver.RestrictTools(server, mcpserver.ToolAccess{"baby-terminal": {"medical.list_feedings", "medical.list_feeding"}}, nil)
++	require.ErrorContains(t, err, `"medical.list_feeding"`)
++	require.ErrorContains(t, err, `"baby-terminal"`)
++}
+diff --git a/internal/mcpserver/errors.go b/internal/mcpserver/errors.go
+index 3709dfe..826cd1d 100644
+--- a/internal/mcpserver/errors.go
++++ b/internal/mcpserver/errors.go
+@@ -38,4 +38,7 @@ const (
+ 	codeInvalidDiaper           = "INVALID_DIAPER"
+ 	codeInvalidSleep            = "INVALID_SLEEP"
+ 	codeInvalidVitalSign        = "INVALID_VITAL_SIGN"
++	// codeForbiddenTool: the caller's token may not use this tool
++	// (RestrictTools).
++	codeForbiddenTool = "FORBIDDEN_TOOL"
+ )
+diff --git a/internal/mcpserver/server_test.go b/internal/mcpserver/server_test.go
+index c848c58..7b1cc6f 100644
+--- a/internal/mcpserver/server_test.go
++++ b/internal/mcpserver/server_test.go
+@@ -33,27 +33,10 @@ import (
+ // fileURI helper).
+ const testPublicBaseURL = "https://medical-card.test:8791"
+ 
+-// newTestSession wires a real Pipeline + Asker (both backed by an in-memory
+-// SQLite Store and fake LLM/embedder) behind mcpserver.New, connects an
+-// in-process MCP client to it via mcp.NewInMemoryTransports, and returns a
+-// ready ClientSession — end-to-end through the actual MCP protocol
+-// (JSON-RPC over an in-memory pipe), not a direct Go function call, so this
+-// exercises the same request/response marshaling a real client would hit.
+-func newTestSession(t *testing.T, provider *llmtest.FakeProvider, users []config.UserConfig) *mcp.ClientSession {
++// newTestServer wires a real Pipeline + Asker (both backed by an in-memory
++// SQLite Store and fake LLM/embedder) behind mcpserver.New.
++func newTestServer(t *testing.T, provider *llmtest.FakeProvider, users []config.UserConfig) (*mcp.Server, *storage.Store) {
+ 	t.Helper()
+-	session, _ := newTestSessionWithStore(t, provider, users)
+-	return session
+-}
+-
+-// newTestSessionWithStore is newTestSession plus the underlying Store, for
+-// the rare test that needs to read something no MCP tool surfaces (e.g.
+-// resolve_diagnosis_test.go's real, storage-assigned Diagnosis.ID — storage
+-// mints that id itself now rather than trusting normalization's
+-// deterministic one, see internal/storage/diagnosis.go's ReplaceForDocument).
+-func newTestSessionWithStore(t *testing.T, provider *llmtest.FakeProvider, users []config.UserConfig) (*mcp.ClientSession, *storage.Store) {
+-	t.Helper()
+-	ctx := context.Background()
+-
+ 	s, err := storage.Open(":memory:")
+ 	require.NoError(t, err)
+ 	t.Cleanup(func() { _ = s.Close() })
+@@ -71,7 +54,29 @@ func newTestSessionWithStore(t *testing.T, provider *llmtest.FakeProvider, users
+ 	asker := ask.NewAsker(askRouter, registry, ask.NewSessionStore(storage.NewAskSessionRepository(s)), 5*time.Second, 20, 8, nil)
+ 
+ 	links := linkstore.New(storage.NewEphemeralLinkRepository(s))
+-	server := mcpserver.New(pl, asker, users, 50*1024*1024, testPublicBaseURL, links, nil)
++	return mcpserver.New(pl, asker, users, 50*1024*1024, testPublicBaseURL, links, nil), s
++}
++
++// newTestSession connects an in-process MCP client to
++// newTestServer's server via mcp.NewInMemoryTransports and returns a ready
++// ClientSession — end-to-end through the actual MCP protocol (JSON-RPC over
++// an in-memory pipe), not a direct Go function call, so this exercises the
++// same request/response marshaling a real client would hit.
++func newTestSession(t *testing.T, provider *llmtest.FakeProvider, users []config.UserConfig) *mcp.ClientSession {
++	t.Helper()
++	session, _ := newTestSessionWithStore(t, provider, users)
++	return session
++}
++
++// newTestSessionWithStore is newTestSession plus the underlying Store, for
++// the rare test that needs to read something no MCP tool surfaces (e.g.
++// resolve_diagnosis_test.go's real, storage-assigned Diagnosis.ID — storage
++// mints that id itself now rather than trusting normalization's
++// deterministic one, see internal/storage/diagnosis.go's ReplaceForDocument).
++func newTestSessionWithStore(t *testing.T, provider *llmtest.FakeProvider, users []config.UserConfig) (*mcp.ClientSession, *storage.Store) {
++	t.Helper()
++	ctx := context.Background()
++	server, s := newTestServer(t, provider, users)
+ 
+ 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+ 	serverSession, err := server.Connect(ctx, serverTransport, nil)

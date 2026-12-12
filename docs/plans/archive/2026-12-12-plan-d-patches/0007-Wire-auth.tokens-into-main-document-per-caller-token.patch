@@ -1,0 +1,349 @@
+From 61a9ad5e514dd03d274c781d4a026cfffc990a9a Mon Sep 17 00:00:00 2001
+From: Alexander Samusevich <archer.developer@gmail.com>
+Date: Sat, 12 Dec 2026 15:54:42 +0300
+Subject: [PATCH 7/7] Wire auth.tokens into main; document per-caller tokens
+ and allowlists
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+main resolves every caller's token (refusing an unset or shared one),
+applies mcpserver.RestrictTools and hands the callers to httpserver.
+Docs: 01-overview §5.1/§12/§16, 02-files §5.1, config.yaml.dist,
+.env.example, CLAUDE.md, README.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .env.example                          |  4 +++
+ CLAUDE.md                             | 13 +++++--
+ README.md                             |  2 +-
+ cmd/miranda-medical-card/main.go      | 52 +++++++++++++++++++++++----
+ cmd/miranda-medical-card/main_test.go | 35 ++++++++++++++++++
+ config/config.yaml.dist               | 33 +++++++++++++++++
+ docs/mcp/01-overview.md               | 22 +++++++++++-
+ docs/mcp/02-files.md                  |  3 +-
+ 8 files changed, 152 insertions(+), 12 deletions(-)
+
+diff --git a/.env.example b/.env.example
+index d68da5e..c97ac8a 100644
+--- a/.env.example
++++ b/.env.example
+@@ -5,6 +5,10 @@
+ # Generate with: openssl rand -hex 32
+ MEDICAL_CARD_MCP_TOKEN=
+ 
++# One variable per auth.tokens[] entry in config (token_env), each with its
++# own value — e.g. the baby terminal's restricted token:
++# MEDICAL_CARD_MCP_TOKEN_BABY_TERMINAL=
++
+ # Google AI (Gemini) API keys — used for OCR, Structured Extraction,
+ # Planner, Answer Generator, and Embeddings. Multiple keys enable automatic
+ # rotation on rate limits (see internal/config.LLMConfig.APIKeyEnvs); a
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 00003c0..16cc337 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -19,7 +19,7 @@ conventions; it doesn't duplicate that material.
+ ## Architecture at a glance
+ 
+ ```
+-Miranda <--Streamable HTTP (bearer token)--> httpserver
++Miranda <--Streamable HTTP (bearer token)--> httpserver <-- other callers (own token + tool allowlist)
+                                                   |
+                                              mcpserver
+                                           /   |   |    \
+@@ -117,7 +117,8 @@ as.
+   that `Default()` never would. `config/config.yaml.dist` is the single checked-in, documented template —
+   never loaded by the running service; a real deployment's own `config/*.yaml` files are gitignored.
+   Secrets are never in YAML: config stores only an environment variable *name*
+-  (`auth_token_env`, `api_key_envs`, ...), the value is read from the process environment at startup.
++  (`auth_token_env`, `auth.tokens[].token_env`, `api_key_envs`, ...), the value is read from the process
++  environment at startup.
+ - **`internal/mcpserver`** — MCP tool registration/handlers on `github.com/modelcontextprotocol/go-sdk/mcp`.
+   Each tool: typed `XxxInput`/`XxxOutput` structs with `json`+`jsonschema:"..."` tags, a handler
+   registered via `mcp.AddTool`. `userGate` (users.go) is the single source of truth for `userId`/
+@@ -157,7 +158,13 @@ as.
+   unauthenticated `GET /links/{linkId}` route, deliberately separate from `/files/{fileId}` (see that
+   ADR's "Почему это НЕ то же самое" section for why).
+ - **`internal/httpserver`** — bearer-auth gate in front of the MCP handler and `/files/{fileId}`; kept
+-  free of any MCP-specific knowledge. `/links/{linkId}` (`internal/linkstore`) is the one route mounted
++  free of any MCP-specific knowledge. Accepts several callers (`Caller`: the legacy `auth_token_env` as
++  `default` plus `auth.tokens[]`), each verified through the go-sdk's `auth.RequireBearerToken` so the
++  caller's name reaches every MCP request as `auth.TokenInfo.UserID` (and the SDK binds each session to
++  it); `/files` only for callers without a tool allowlist. The allowlist itself is
++  `mcpserver.RestrictTools` (internal/mcpserver/access.go): a receiving middleware that filters
++  `tools/list` and answers `tools/call` of any other tool with `FORBIDDEN_TOOL`
++  (docs/mcp/01-overview.md §5.1). `/links/{linkId}` (`internal/linkstore`) is the one route mounted
+   here without that gate — its random id + TTL is the access control, not the shared token.
+ - **`internal/backup`** — periodic snapshotting of everything under `data/` that holds irreplaceable
+   state: `database.path` (via SQLite's `VACUUM INTO`, safe against a live connection — see `Run`'s doc
+diff --git a/README.md b/README.md
+index be4702f..c5e15e5 100644
+--- a/README.md
++++ b/README.md
+@@ -80,7 +80,7 @@ Every answer like this comes with links to the documents it was built from — s
+ 
+ ## How it works under the hood (short version)
+ 
+-- Runs as a separate service that Miranda talks to over the MCP protocol — so the module itself knows nothing about Telegram, the web UI, or smart speakers, only about medical data.
++- Runs as a separate service that Miranda talks to over the MCP protocol — so the module itself knows nothing about Telegram, the web UI, or smart speakers, only about medical data. Other trusted clients (such as a baby-journal terminal) can get their own token, limited to a list of tools.
+ - Documents are processed once, at upload time: text recognition → structured data extraction → the timeline and health card get updated.
+ - Questions are handled by an LLM agent that decides for itself which data sources it needs to answer (history, medications, lab results, documents) — no hardcoded scripts.
+ - A single static binary, no Docker, self-hosted on your own server — medical data never leaves to someone else's cloud.
+diff --git a/cmd/miranda-medical-card/main.go b/cmd/miranda-medical-card/main.go
+index b61d56a..2f9634b 100644
+--- a/cmd/miranda-medical-card/main.go
++++ b/cmd/miranda-medical-card/main.go
+@@ -9,8 +9,9 @@
+ // Bootstrap: envfile.Load(.env) -> list config/*.yaml (configFilePaths) ->
+ // config.Load(paths...) -> build the real logger -> check required secrets
+ // are set -> open SQLite + filestore -> construct Gemini providers/embedder
+-// -> build Pipeline + Asker -> build the MCP server -> wrap it in a
+-// Streamable HTTP handler -> mount it behind bearer auth and /healthz ->
++// -> build Pipeline + Asker -> build the MCP server and apply each caller's
++// tool allowlist -> wrap it in a Streamable HTTP handler -> mount it behind
++// bearer auth and /healthz ->
+ // serve until SIGINT/SIGTERM, then shut down gracefully.
+ package main
+ 
+@@ -221,9 +222,9 @@ func seedIndicatorAliases(ctx context.Context, store *storage.Store) error {
+ // config.yaml's *.yaml files live is main's own resolution of it, used both
+ // to load cfg and, later, by sweepBackups to back the same directory up.
+ func run(cfg config.Config, logger *slog.Logger, configDir string) error {
+-	token := os.Getenv(cfg.AuthTokenEnv)
+-	if token == "" {
+-		return fmt.Errorf("main: environment variable %s (named by auth_token_env) is not set — refusing to start with no auth token", cfg.AuthTokenEnv)
++	callers, access, err := buildCallers(cfg.AuthTokens(), os.Getenv)
++	if err != nil {
++		return err
+ 	}
+ 
+ 	if err := os.MkdirAll(filepath.Dir(cfg.Database.Path), 0o755); err != nil {
+@@ -362,10 +363,13 @@ func run(cfg config.Config, logger *slog.Logger, configDir string) error {
+ 	go sweepBackups(ctx, cfg.Backup, cfg.Database.Path, cfg.Files.Dir, configDir, dotEnvPath, logger)
+ 
+ 	server := mcpserver.New(pl, asker, cfg.Users, cfg.Files.MaxSizeBytes, cfg.PublicBaseURL, links, logger)
++	if err := mcpserver.RestrictTools(server, access, logger); err != nil {
++		return fmt.Errorf("main: %w", err)
++	}
+ 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
+ 	fileHandler := mcpserver.NewFileDownloadHandler(pl, logger)
+ 	linkHandler := mcpserver.NewLinkDownloadHandler(links, logger)
+-	handler := httpserver.New(mcpHandler, fileHandler, linkHandler, []httpserver.Caller{{Name: config.LegacyAuthTokenName, Token: token, Files: true}})
++	handler := httpserver.New(mcpHandler, fileHandler, linkHandler, callers)
+ 	httpServer := &http.Server{
+ 		Addr:    cfg.HTTPAddr,
+ 		Handler: handler,
+@@ -399,12 +403,48 @@ func run(cfg config.Config, logger *slog.Logger, configDir string) error {
+ 		"addr", cfg.HTTPAddr,
+ 		"tls", cfg.TLS.Enabled,
+ 		"users", len(cfg.Users),
++		"callers", callerNames(callers),
+ 		"llmLogEnabled", llmLogWriter != nil,
+ 	)
+ 
+ 	return serveUntilInterrupted(ctx, httpServer, cfg.TLS, logger)
+ }
+ 
++// buildCallers resolves every caller config.Config.AuthTokens lists —
++// auth_token_env as the unrestricted "default", then auth.tokens[] — into
++// the bearer tokens httpserver accepts and the per-caller tool allowlist
++// mcpserver.RestrictTools enforces. Refuses to start on an unset token
++// (an empty one would fail every request anyway) and on two callers
++// sharing a token (a request couldn't be told apart, so neither could
++// their allowlists). Errors name the variable and the caller, never a
++// token value.
++func buildCallers(tokens []config.AuthTokenConfig, getenv func(string) string) ([]httpserver.Caller, mcpserver.ToolAccess, error) {
++	callers := make([]httpserver.Caller, 0, len(tokens))
++	access := make(mcpserver.ToolAccess, len(tokens))
++	owner := make(map[string]string, len(tokens)) // token value -> caller name
++	for _, t := range tokens {
++		value := getenv(t.TokenEnv)
++		if value == "" {
++			return nil, nil, fmt.Errorf("main: environment variable %s (the token of caller %q) is not set — refusing to start with no auth token", t.TokenEnv, t.Name)
++		}
++		if other, taken := owner[value]; taken {
++			return nil, nil, fmt.Errorf("main: callers %q and %q have the same token — give each its own", other, t.Name)
++		}
++		owner[value] = t.Name
++		callers = append(callers, httpserver.Caller{Name: t.Name, Token: value, Files: len(t.AllowedTools) == 0})
++		access[t.Name] = t.AllowedTools
++	}
++	return callers, access, nil
++}
++
++func callerNames(callers []httpserver.Caller) []string {
++	names := make([]string, len(callers))
++	for i, c := range callers {
++		names[i] = c.Name
++	}
++	return names
++}
++
+ // buildProviders constructs every configured LLM backend once, keyed by
+ // its ProviderConfig.Name, so ocr_provider/extraction_provider/agent_provider
+ // (and any provider's escalation.target_provider) can all resolve by name against
+diff --git a/cmd/miranda-medical-card/main_test.go b/cmd/miranda-medical-card/main_test.go
+index 4a36d9d..ff48e05 100644
+--- a/cmd/miranda-medical-card/main_test.go
++++ b/cmd/miranda-medical-card/main_test.go
+@@ -7,6 +7,10 @@ import (
+ 	"testing"
+ 
+ 	"github.com/stretchr/testify/require"
++
++	"github.com/archer-developer/miranda-medical-card/internal/config"
++	"github.com/archer-developer/miranda-medical-card/internal/httpserver"
++	"github.com/archer-developer/miranda-medical-card/internal/mcpserver"
+ )
+ 
+ // TestTeeHandler_WarnReachesBothStdoutAndFile reproduces a production bug
+@@ -55,3 +59,34 @@ func TestTeeHandler_WithAttrsPropagatesToBothDestinations(t *testing.T) {
+ 	require.True(t, strings.Contains(fileBuf.String(), "documentId=doc_42"))
+ 	require.True(t, strings.Contains(stdoutBuf.String(), "documentId=doc_42"))
+ }
++
++func TestBuildCallers_LegacyTokenAndRestrictedCallers(t *testing.T) {
++	env := map[string]string{"MEDICAL_CARD_MCP_TOKEN": "miranda-secret", "MEDICAL_CARD_MCP_TOKEN_BABY_TERMINAL": "terminal-secret"}
++	callers, access, err := buildCallers([]config.AuthTokenConfig{
++		{Name: "default", TokenEnv: "MEDICAL_CARD_MCP_TOKEN"},
++		{Name: "baby-terminal", TokenEnv: "MEDICAL_CARD_MCP_TOKEN_BABY_TERMINAL", AllowedTools: []string{"medical.list_feedings"}},
++	}, func(k string) string { return env[k] })
++	require.NoError(t, err)
++	require.Equal(t, []httpserver.Caller{
++		{Name: "default", Token: "miranda-secret", Files: true},
++		{Name: "baby-terminal", Token: "terminal-secret"},
++	}, callers, "only a caller with every tool may use GET /files")
++	require.Equal(t, mcpserver.ToolAccess{"default": nil, "baby-terminal": {"medical.list_feedings"}}, access)
++}
++
++func TestBuildCallers_RefusesAMissingOrSharedToken(t *testing.T) {
++	tokens := []config.AuthTokenConfig{
++		{Name: "default", TokenEnv: "MEDICAL_CARD_MCP_TOKEN"},
++		{Name: "baby-terminal", TokenEnv: "MEDICAL_CARD_MCP_TOKEN_BABY_TERMINAL", AllowedTools: []string{"medical.list_feedings"}},
++	}
++
++	_, _, err := buildCallers(tokens, func(k string) string {
++		return map[string]string{"MEDICAL_CARD_MCP_TOKEN": "miranda-secret"}[k]
++	})
++	require.ErrorContains(t, err, "MEDICAL_CARD_MCP_TOKEN_BABY_TERMINAL")
++	require.ErrorContains(t, err, `"baby-terminal"`)
++
++	_, _, err = buildCallers(tokens, func(string) string { return "same-secret" })
++	require.ErrorContains(t, err, "same token")
++	require.NotContains(t, err.Error(), "same-secret", "a token value never goes into an error or a log")
++}
+diff --git a/config/config.yaml.dist b/config/config.yaml.dist
+index 3f4292c..a076cd4 100644
+--- a/config/config.yaml.dist
++++ b/config/config.yaml.dist
+@@ -14,8 +14,41 @@
+ # ending in _env/_envs). See .env.example.
+ 
+ # http_addr: ":8791"
++
++# auth_token_env: the environment variable holding Miranda's bearer token
++# for /mcp and GET /files/{fileId}. It is the caller named "default" and may
++# use every tool. Set it to "" only if auth.tokens lists every caller.
+ # auth_token_env: "MEDICAL_CARD_MCP_TOKEN"
+ 
++# auth.tokens: further callers, each with its own token (read from the
++# environment variable token_env, never written here) and an optional
++# allowed_tools list (docs/mcp/01-overview.md §5.1). With allowed_tools set,
++# tools/list shows only those tools, a call to any other tool fails with
++# FORBIDDEN_TOOL, and GET /files/{fileId} answers 403. Empty or absent
++# allowed_tools means every tool. Names must be unique ("default" is
++# auth_token_env's), so must token_env; an unknown tool name stops the
++# service at startup. Example: the baby terminal, limited to the journal
++# and card-reading tools, none of which calls an LLM:
++# auth:
++#   tokens:
++#     - name: baby-terminal
++#       token_env: MEDICAL_CARD_MCP_TOKEN_BABY_TERMINAL
++#       allowed_tools:
++#         - medical.log_feeding
++#         - medical.finish_feeding
++#         - medical.list_feedings
++#         - medical.delete_feeding
++#         - medical.log_diaper
++#         - medical.list_diapers
++#         - medical.delete_diaper
++#         - medical.log_sleep
++#         - medical.finish_sleep
++#         - medical.list_sleeps
++#         - medical.delete_sleep
++#         - medical.profile
++#         - medical.planned_actions
++#         - medical.list_vital_signs
++
+ # public_base_url: the externally reachable http(s) origin (scheme + host +
+ # port, no trailing slash) Miranda uses to reach this service — e.g. an SSH
+ # tunnel endpoint or a local network address, whatever the real deployment
+diff --git a/docs/mcp/01-overview.md b/docs/mcp/01-overview.md
+index 988a5c7..0103c85 100644
+--- a/docs/mcp/01-overview.md
++++ b/docs/mcp/01-overview.md
+@@ -133,6 +133,23 @@ Medical Service обязан только:
+ 
+ Авторизация, аутентификация и разграничение доступа являются ответственностью Miranda.
+ 
++## 5.1. Токены и списки разрешённых Tools
++
++Вызов `/mcp` несёт `Authorization: Bearer <token>`. Токенов может быть несколько — по одному на
++вызывающую сторону (`auth.tokens[]` в конфигурации: `name`, `token_env`, `allowed_tools`):
++
++- `auth_token_env` — исходный общий токен Miranda — остаётся и работает как неявная запись
++  `{name: default}` без ограничений;
++- запись с непустым `allowed_tools` (например, детский терминал) видит в `tools/list` только эти Tools,
++  а вызов любого другого Tool возвращает ошибку Tool `FORBIDDEN_TOOL` (§12) — обработчик не выполняется;
++- пустой `allowed_tools` — все Tools;
++- MCP-сессия привязана к токену, который её открыл: продолжить её с другим токеном нельзя (`403`);
++- `GET /files/{fileId}` (§16) доступен только токенам без ограничений — он отдаёт файл по `fileId` без
++  проверки пользователя.
++
++Неизвестное имя Tool в `allowed_tools` — ошибка при старте сервиса. Внутри разрешённых Tools модель
++доверия прежняя: `userId` передаёт вызывающая сторона, сервис проверяет `shared_with`/`writable_with`.
++
+ ---
+ 
+ # 6. Пользователи
+@@ -446,6 +463,9 @@ string, необязательный, по умолчанию равен userId
+ 
+ Сообщения предназначены для разработчиков.
+ 
++`FORBIDDEN_TOOL` — общий код для любого Tool: токен вызывающей стороны не включает этот Tool в свой
++`allowed_tools` (§5.1).
++
+ Формирование пользовательских сообщений выполняет Miranda.
+ 
+ ---
+@@ -548,7 +568,7 @@ string, необязательный, по умолчанию равен userId
+ 
+ Все остальные возможности сервиса являются внутренними компонентами и недоступны через MCP.
+ 
+-Кроме MCP Tools, сервис отдаёт один HTTP-эндпойнт вне протокола MCP — `GET /files/{fileId}` (см. `02-files.md` §5.1), на том же сервере и с той же bearer-авторизацией, что и `/mcp`. Он не является MCP Tool и не перечислен в таблице выше; на него ссылается `fileUri` в ответе `medical.get_document`.
++Кроме MCP Tools, сервис отдаёт один HTTP-эндпойнт вне протокола MCP — `GET /files/{fileId}` (см. `02-files.md` §5.1), на том же сервере и с той же bearer-авторизацией, что и `/mcp` (только для токенов без `allowed_tools`, §5.1). Он не является MCP Tool и не перечислен в таблице выше; на него ссылается `fileUri` в ответе `medical.get_document`.
+ 
+ ---
+ 
+diff --git a/docs/mcp/02-files.md b/docs/mcp/02-files.md
+index 5b8eef5..2e75202 100644
+--- a/docs/mcp/02-files.md
++++ b/docs/mcp/02-files.md
+@@ -105,7 +105,7 @@ medical.get_document(documentId) → { ..., "fileUri": "https://<host>/files/<fi
+ |------|----------|
+ | Метод | `GET` |
+ | Путь | `/files/{fileId}` |
+-| Авторизация | `Authorization: Bearer <token>` — тот же токен, что и у `/mcp` |
++| Авторизация | `Authorization: Bearer <token>` — токен `/mcp` без ограничения `allowed_tools` (`01-overview.md` §5.1) |
+ | Тело ответа | Байты файла как есть |
+ | `Content-Type` | MIME-тип файла |
+ | `Content-Disposition` | `attachment; filename="<ASCII-fallback>"; filename*=UTF-8''<percent-encoded>` (RFC 6266/5987 — имена файлов здесь регулярно кириллические) |
+@@ -117,6 +117,7 @@ medical.get_document(documentId) → { ..., "fileUri": "https://<host>/files/<fi
+ | HTTP-статус | Описание |
+ |------|----------|
+ | `401 Unauthorized` | Отсутствует либо неверен `Authorization: Bearer` |
++| `403 Forbidden` | Токен ограничен списком `allowed_tools` — файлы ему не отдаются |
+ | `404 Not Found` | Файл с таким `fileId` не найден |
+ | `500 Internal Server Error` | Ошибка файлового хранилища |
+ 

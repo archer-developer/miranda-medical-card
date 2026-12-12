@@ -1,0 +1,132 @@
+From 4b54f8edca7adda99ba7f961b4951c0b1b756720 Mon Sep 17 00:00:00 2001
+From: Alexander Samusevich <archer.developer@gmail.com>
+Date: Sat, 12 Dec 2026 15:43:02 +0300
+Subject: [PATCH 1/7] storage: FeedingRepository.Finish closes an open feeding
+
+The UPDATE matches only ended_at IS NULL, so of two concurrent finishes
+exactly one writes (the medical.finish_feeding concurrency guard).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ internal/storage/feeding.go      | 37 ++++++++++++++++++++++++
+ internal/storage/feeding_test.go | 48 ++++++++++++++++++++++++++++++++
+ 2 files changed, 85 insertions(+)
+
+diff --git a/internal/storage/feeding.go b/internal/storage/feeding.go
+index 35ca315..a0ea770 100644
+--- a/internal/storage/feeding.go
++++ b/internal/storage/feeding.go
+@@ -68,6 +68,22 @@ type FeedingFood struct {
+ 	FirstTime bool
+ }
+ 
++// FeedingPatch is what Finish writes onto an open feeding: its end and
++// the amount fields after medical.finish_feeding's merge. Every field is
++// written exactly as given — nil stores NULL, "" stores "" — because the
++// caller (internal/pipeline.FinishFeeding) has already merged the request
++// over the stored row and validated the result as a whole.
++type FeedingPatch struct {
++	EndedAt      time.Time
++	BreastSide   string
++	LeftMinutes  *int
++	RightMinutes *int
++	EatenMl      *int
++	OfferedMl    *int
++	FormulaName  string
++	Note         string
++}
++
+ // FeedingRepository is journal_feeding's repository. Like
+ // FetalMovementRepository it has no aggregate query: totals are computed
+ // in Go by internal/ask.FeedingProvider over a ListByUser range.
+@@ -75,6 +91,12 @@ type FeedingRepository interface {
+ 	// Add stores f and its Foods in one transaction.
+ 	Add(ctx context.Context, f Feeding) (Feeding, error)
+ 	Get(ctx context.Context, id, userID string) (Feeding, error)
++	// Finish closes the open feeding id (one with no EndedAt) with patch
++	// and returns the stored row. ErrNotFound if id isn't userID's or is
++	// already finished: the UPDATE matches only ended_at IS NULL, so of two
++	// concurrent finishes exactly one writes. Type, StartedAt, LoggedBy and
++	// Foods never change.
++	Finish(ctx context.Context, id, userID string, patch FeedingPatch) (Feeding, error)
+ 	// Remove deletes the feeding; its foods go with it (ON DELETE CASCADE).
+ 	Remove(ctx context.Context, id, userID string) error
+ 	// ListByUser returns userID's feedings with StartedAt inside filter,
+@@ -151,6 +173,21 @@ func (r *sqliteFeedingRepository) Get(ctx context.Context, id, userID string) (F
+ 	return feedings[0], nil
+ }
+ 
++func (r *sqliteFeedingRepository) Finish(ctx context.Context, id, userID string, patch FeedingPatch) (Feeding, error) {
++	res, err := r.db.ExecContext(ctx, `
++		UPDATE journal_feeding SET ended_at = ?, breast_side = ?, left_minutes = ?, right_minutes = ?, eaten_ml = ?, offered_ml = ?, formula_name = ?, note = ?
++		WHERE id = ? AND user_id = ? AND ended_at IS NULL`,
++		patch.EndedAt.Unix(), patch.BreastSide, nullInt(patch.LeftMinutes), nullInt(patch.RightMinutes),
++		nullInt(patch.EatenMl), nullInt(patch.OfferedMl), patch.FormulaName, patch.Note, id, userID)
++	if err != nil {
++		return Feeding{}, fmt.Errorf("storage: finish feeding: %w", err)
++	}
++	if n, _ := res.RowsAffected(); n == 0 {
++		return Feeding{}, ErrNotFound
++	}
++	return r.Get(ctx, id, userID)
++}
++
+ func (r *sqliteFeedingRepository) Remove(ctx context.Context, id, userID string) error {
+ 	if _, err := r.db.ExecContext(ctx, `DELETE FROM journal_feeding WHERE id = ? AND user_id = ?`, id, userID); err != nil {
+ 		return fmt.Errorf("storage: remove feeding: %w", err)
+diff --git a/internal/storage/feeding_test.go b/internal/storage/feeding_test.go
+index db899dc..630a2a2 100644
+--- a/internal/storage/feeding_test.go
++++ b/internal/storage/feeding_test.go
+@@ -91,3 +91,51 @@ func TestFeedingRepository_ListByUser_DateRange(t *testing.T) {
+ 	require.NoError(t, err)
+ 	require.Len(t, got, 2)
+ }
++
++// TestFeedingRepository_Finish_GuardedByEndedAtIsNull is the storage half of
++// medical.finish_feeding's concurrency guard: the UPDATE only matches a row
++// that is still open, so of two finishes of the same feeding exactly one
++// writes and the other gets ErrNotFound — never a silent overwrite of the
++// first one's end and amounts.
++func TestFeedingRepository_Finish_GuardedByEndedAtIsNull(t *testing.T) {
++	ctx := context.Background()
++	repo := storage.NewFeedingRepository(newTestStore(t))
++	start := time.Date(2026, 11, 10, 6, 0, 0, 0, time.UTC)
++	open, err := repo.Add(ctx, storage.Feeding{UserID: "kid", LoggedBy: "mom", Type: storage.FeedingTypeFormula, StartedAt: start,
++		OfferedMl: fip(120), FormulaName: "Nutrilon 1"})
++	require.NoError(t, err)
++
++	end := start.Add(20 * time.Minute)
++	done, err := repo.Finish(ctx, open.ID, "kid", storage.FeedingPatch{EndedAt: end, EatenMl: fip(90), OfferedMl: fip(120), FormulaName: "Nutrilon 1", Note: "срыгнул"})
++	require.NoError(t, err)
++	require.True(t, done.EndedAt.Equal(end))
++	require.Equal(t, 90, *done.EatenMl)
++	require.Equal(t, 120, *done.OfferedMl)
++	require.Equal(t, "срыгнул", done.Note)
++	require.Equal(t, "mom", done.LoggedBy, "finishing never changes who logged the start")
++	require.True(t, done.StartedAt.Equal(start), "finishing never moves the start")
++
++	_, err = repo.Finish(ctx, open.ID, "kid", storage.FeedingPatch{EndedAt: end.Add(time.Minute), EatenMl: fip(10)})
++	require.ErrorIs(t, err, storage.ErrNotFound, "a second finish must not match an already finished row")
++	got, err := repo.Get(ctx, open.ID, "kid")
++	require.NoError(t, err)
++	require.True(t, got.EndedAt.Equal(end), "the losing finish must not overwrite the end")
++	require.Equal(t, 90, *got.EatenMl, "the losing finish must not overwrite the amounts")
++}
++
++func TestFeedingRepository_Finish_IsOwnerScoped(t *testing.T) {
++	ctx := context.Background()
++	repo := storage.NewFeedingRepository(newTestStore(t))
++	open, err := repo.Add(ctx, storage.Feeding{UserID: "kid", Type: storage.FeedingTypeBreast, BreastSide: storage.BreastSideLeft})
++	require.NoError(t, err)
++
++	_, err = repo.Finish(ctx, open.ID, "someone_else", storage.FeedingPatch{EndedAt: time.Now().UTC(), BreastSide: storage.BreastSideLeft, LeftMinutes: fip(10)})
++	require.ErrorIs(t, err, storage.ErrNotFound)
++	got, err := repo.Get(ctx, open.ID, "kid")
++	require.NoError(t, err)
++	require.Nil(t, got.EndedAt, "a non-owner's Finish must not close the feeding")
++	require.Nil(t, got.LeftMinutes)
++
++	_, err = repo.Finish(ctx, "feed_missing", "kid", storage.FeedingPatch{EndedAt: time.Now().UTC()})
++	require.ErrorIs(t, err, storage.ErrNotFound)
++}
