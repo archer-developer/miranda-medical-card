@@ -68,6 +68,22 @@ type FeedingFood struct {
 	FirstTime bool
 }
 
+// FeedingPatch is what Finish writes onto an open feeding: its end and
+// the amount fields after medical.finish_feeding's merge. Every field is
+// written exactly as given — nil stores NULL, "" stores "" — because the
+// caller (internal/pipeline.FinishFeeding) has already merged the request
+// over the stored row and validated the result as a whole.
+type FeedingPatch struct {
+	EndedAt      time.Time
+	BreastSide   string
+	LeftMinutes  *int
+	RightMinutes *int
+	EatenMl      *int
+	OfferedMl    *int
+	FormulaName  string
+	Note         string
+}
+
 // FeedingRepository is journal_feeding's repository. Like
 // FetalMovementRepository it has no aggregate query: totals are computed
 // in Go by internal/ask.FeedingProvider over a ListByUser range.
@@ -75,6 +91,12 @@ type FeedingRepository interface {
 	// Add stores f and its Foods in one transaction.
 	Add(ctx context.Context, f Feeding) (Feeding, error)
 	Get(ctx context.Context, id, userID string) (Feeding, error)
+	// Finish closes the open feeding id (one with no EndedAt) with patch
+	// and returns the stored row. ErrNotFound if id isn't userID's or is
+	// already finished: the UPDATE matches only ended_at IS NULL, so of two
+	// concurrent finishes exactly one writes. Type, StartedAt, LoggedBy and
+	// Foods never change.
+	Finish(ctx context.Context, id, userID string, patch FeedingPatch) (Feeding, error)
 	// Remove deletes the feeding; its foods go with it (ON DELETE CASCADE).
 	Remove(ctx context.Context, id, userID string) error
 	// ListByUser returns userID's feedings with StartedAt inside filter,
@@ -149,6 +171,21 @@ func (r *sqliteFeedingRepository) Get(ctx context.Context, id, userID string) (F
 		return Feeding{}, err
 	}
 	return feedings[0], nil
+}
+
+func (r *sqliteFeedingRepository) Finish(ctx context.Context, id, userID string, patch FeedingPatch) (Feeding, error) {
+	res, err := r.db.ExecContext(ctx, `
+		UPDATE journal_feeding SET ended_at = ?, breast_side = ?, left_minutes = ?, right_minutes = ?, eaten_ml = ?, offered_ml = ?, formula_name = ?, note = ?
+		WHERE id = ? AND user_id = ? AND ended_at IS NULL`,
+		patch.EndedAt.Unix(), patch.BreastSide, nullInt(patch.LeftMinutes), nullInt(patch.RightMinutes),
+		nullInt(patch.EatenMl), nullInt(patch.OfferedMl), patch.FormulaName, patch.Note, id, userID)
+	if err != nil {
+		return Feeding{}, fmt.Errorf("storage: finish feeding: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Feeding{}, ErrNotFound
+	}
+	return r.Get(ctx, id, userID)
 }
 
 func (r *sqliteFeedingRepository) Remove(ctx context.Context, id, userID string) error {

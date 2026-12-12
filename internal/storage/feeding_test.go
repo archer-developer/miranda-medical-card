@@ -91,3 +91,51 @@ func TestFeedingRepository_ListByUser_DateRange(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 }
+
+// TestFeedingRepository_Finish_GuardedByEndedAtIsNull is the storage half of
+// medical.finish_feeding's concurrency guard: the UPDATE only matches a row
+// that is still open, so of two finishes of the same feeding exactly one
+// writes and the other gets ErrNotFound — never a silent overwrite of the
+// first one's end and amounts.
+func TestFeedingRepository_Finish_GuardedByEndedAtIsNull(t *testing.T) {
+	ctx := context.Background()
+	repo := storage.NewFeedingRepository(newTestStore(t))
+	start := time.Date(2026, 11, 10, 6, 0, 0, 0, time.UTC)
+	open, err := repo.Add(ctx, storage.Feeding{UserID: "kid", LoggedBy: "mom", Type: storage.FeedingTypeFormula, StartedAt: start,
+		OfferedMl: fip(120), FormulaName: "Nutrilon 1"})
+	require.NoError(t, err)
+
+	end := start.Add(20 * time.Minute)
+	done, err := repo.Finish(ctx, open.ID, "kid", storage.FeedingPatch{EndedAt: end, EatenMl: fip(90), OfferedMl: fip(120), FormulaName: "Nutrilon 1", Note: "срыгнул"})
+	require.NoError(t, err)
+	require.True(t, done.EndedAt.Equal(end))
+	require.Equal(t, 90, *done.EatenMl)
+	require.Equal(t, 120, *done.OfferedMl)
+	require.Equal(t, "срыгнул", done.Note)
+	require.Equal(t, "mom", done.LoggedBy, "finishing never changes who logged the start")
+	require.True(t, done.StartedAt.Equal(start), "finishing never moves the start")
+
+	_, err = repo.Finish(ctx, open.ID, "kid", storage.FeedingPatch{EndedAt: end.Add(time.Minute), EatenMl: fip(10)})
+	require.ErrorIs(t, err, storage.ErrNotFound, "a second finish must not match an already finished row")
+	got, err := repo.Get(ctx, open.ID, "kid")
+	require.NoError(t, err)
+	require.True(t, got.EndedAt.Equal(end), "the losing finish must not overwrite the end")
+	require.Equal(t, 90, *got.EatenMl, "the losing finish must not overwrite the amounts")
+}
+
+func TestFeedingRepository_Finish_IsOwnerScoped(t *testing.T) {
+	ctx := context.Background()
+	repo := storage.NewFeedingRepository(newTestStore(t))
+	open, err := repo.Add(ctx, storage.Feeding{UserID: "kid", Type: storage.FeedingTypeBreast, BreastSide: storage.BreastSideLeft})
+	require.NoError(t, err)
+
+	_, err = repo.Finish(ctx, open.ID, "someone_else", storage.FeedingPatch{EndedAt: time.Now().UTC(), BreastSide: storage.BreastSideLeft, LeftMinutes: fip(10)})
+	require.ErrorIs(t, err, storage.ErrNotFound)
+	got, err := repo.Get(ctx, open.ID, "kid")
+	require.NoError(t, err)
+	require.Nil(t, got.EndedAt, "a non-owner's Finish must not close the feeding")
+	require.Nil(t, got.LeftMinutes)
+
+	_, err = repo.Finish(ctx, "feed_missing", "kid", storage.FeedingPatch{EndedAt: time.Now().UTC()})
+	require.ErrorIs(t, err, storage.ErrNotFound)
+}
