@@ -132,6 +132,13 @@ as.
   docs/architecture/02-processing-pipeline.md.
 - **`internal/events`** — Structured Extraction for Self-Reported Events (docs/mcp/07-events.md §3), the
   text-only counterpart to `internal/extraction`'s document-based extraction — powers `medical.log_event`.
+- **`internal/journalbus`** — fan-out bus of thin journal-change signals (docs/adr/015-journal-event-sse.md),
+  deliberately distinct from `internal/events` above: every successful journal write in
+  `internal/pipeline` publishes a metadata-only `{user, kind, action, entryId, loggedBy}` event
+  (duplicates emit nothing), and `GET /events` streams them to subscribers with `Last-Event-ID`
+  replay. The baby terminal's BFF subscribes so its home screen updates in real time even when
+  Miranda logged the feeding by voice. Non-blocking publish (a slow subscriber never stalls a
+  write); nil publisher is a no-op (`cmd/medical-dev`, tests).
 - **`internal/planning`, `internal/planmatch`, `internal/decline`** — Planned Actions
   (docs/adr/004-planned-actions.md): `planning` defines the raw, LLM-facing shape of a future medical
   action recommended in a document or self-reported note; `planmatch` is the auto-completion half —
@@ -166,6 +173,10 @@ as.
   `tools/list` and answers `tools/call` of any other tool with `FORBIDDEN_TOOL`
   (docs/mcp/01-overview.md §5.1). `/links/{linkId}` (`internal/linkstore`) is the one route mounted
   here without that gate — its random id + TTL is the access control, not the shared token.
+  `GET /events` (events.go) is the journal-change SSE stream (docs/adr/015-journal-event-sse.md):
+  bearer-gated plus the per-caller `Events` flag (`auth.tokens[].events`, mirroring `Files`), fed by
+  `internal/journalbus`; `Last-Event-ID` replay, a `resync` frame when the position is gone,
+  30 s keepalive.
 - **`internal/backup`** — periodic snapshotting of everything under `data/` that holds irreplaceable
   state: `database.path` (via SQLite's `VACUUM INTO`, safe against a live connection — see `Run`'s doc
   comment for why a raw file copy isn't) and `files.dir` (`internal/filestore`'s uploaded document

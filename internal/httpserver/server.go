@@ -27,9 +27,13 @@ import (
 //     ADR's "Безопасность" section for why that's sufficient (this service
 //     only listens on 127.0.0.1, same as /mcp and /files). linkHandler must
 //     be built with mcpserver.NewLinkDownloadHandler.
+//   - GET /events — SSE stream of journal-change signals, bearer-auth-gated
+//     and only for callers with Events set (docs/adr/015-journal-event-sse.md).
+//     eventsHandler must be built with NewEventsHandler; nil leaves the
+//     route unmounted (callers that don't wire a bus, e.g. tests).
 //
 // callers are the accepted bearer tokens — see Caller.
-func New(mcpHandler, fileHandler, linkHandler http.Handler, callers []Caller) http.Handler {
+func New(mcpHandler, fileHandler, linkHandler, eventsHandler http.Handler, callers []Caller) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -38,5 +42,8 @@ func New(mcpHandler, fileHandler, linkHandler http.Handler, callers []Caller) ht
 	mux.Handle("/mcp", requireCaller(callers, mcpHandler))
 	mux.Handle("GET /files/{fileId}", requireCaller(callers, requireFiles(callers, fileHandler)))
 	mux.Handle("GET /links/{linkId}", linkHandler)
+	if eventsHandler != nil {
+		mux.Handle("GET /events", requireCaller(callers, requireEvents(callers, eventsHandler)))
+	}
 	return mux
 }

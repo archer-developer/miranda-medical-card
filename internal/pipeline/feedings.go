@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/archer-developer/miranda-medical-card/internal/journalbus"
 	"github.com/archer-developer/miranda-medical-card/internal/storage"
 )
 
@@ -95,6 +96,7 @@ func (p *Pipeline) LogFeedings(ctx context.Context, userID, loggedBy string, ent
 			return nil, fmt.Errorf("pipeline: log feedings: %w", err)
 		}
 		result[i] = LoggedFeeding{Feeding: added}
+		p.publishJournal(userID, journalbus.KindFeeding, journalbus.ActionCreated, added.ID, loggedBy)
 	}
 	return result, nil
 }
@@ -277,6 +279,7 @@ func (p *Pipeline) DeleteFeeding(ctx context.Context, userID, id string) (bool, 
 	if err := p.feedings.Remove(ctx, id, userID); err != nil {
 		return false, fmt.Errorf("pipeline: delete feeding: %w", err)
 	}
+	p.publishJournal(userID, journalbus.KindFeeding, journalbus.ActionDeleted, id, "")
 	return true, nil
 }
 
@@ -393,6 +396,7 @@ func (p *Pipeline) FinishFeeding(ctx context.Context, userID string, fin Feeding
 	if err != nil {
 		return storage.Feeding{}, fmt.Errorf("pipeline: finish feeding: %w", err)
 	}
+	p.publishJournal(userID, journalbus.KindFeeding, journalbus.ActionUpdated, done.ID, done.LoggedBy)
 	return done, nil
 }
 

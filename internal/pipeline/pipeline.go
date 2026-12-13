@@ -22,6 +22,7 @@ import (
 
 	"github.com/archer-developer/miranda-medical-card/internal/extraction"
 	"github.com/archer-developer/miranda-medical-card/internal/filestore"
+	"github.com/archer-developer/miranda-medical-card/internal/journalbus"
 	"github.com/archer-developer/miranda-medical-card/internal/normalization"
 	"github.com/archer-developer/miranda-medical-card/internal/nutrition"
 	"github.com/archer-developer/miranda-medical-card/internal/planmatch"
@@ -130,6 +131,11 @@ type Pipeline struct {
 	diapers storage.DiaperRepository
 	sleeps  storage.SleepRepository
 
+	// journalEvents, when set (SetJournalEventPublisher), receives one
+	// thin invalidation signal per successful journal write — see
+	// publishJournal. nil in cmd/medical-dev and most tests.
+	journalEvents journalbus.Publisher
+
 	fts   storage.FTSRepository
 	embed storage.EmbeddingRepository
 
@@ -218,6 +224,32 @@ func New(ocrProvider, ocrEscalation, extractionProvider, extractionEscalation ex
 		embeddingProvider: embeddingProvider,
 		embeddingModel:    embeddingModel,
 		logger:            logger,
+	}
+}
+
+// SetJournalEventPublisher wires the bus every successful journal write
+// publishes through (docs/adr/015-journal-event-sse.md). A setter rather
+// than a New parameter: only the production server wires a bus, while
+// cmd/medical-dev and the tests keep the nil no-op.
+func (p *Pipeline) SetJournalEventPublisher(pub journalbus.Publisher) {
+	p.journalEvents = pub
+}
+
+// publishJournal emits one thin journal-change signal — metadata only,
+// never medical content. Call it only after the write succeeded:
+// duplicates and errors emit nothing, because the data did not change.
+// loggedBy is the actor for creates; updates keep the entry's own
+// loggedBy (whoever noted the start logged it — see FinishFeeding), and
+// deletes carry none (the delete tools have no actor).
+func (p *Pipeline) publishJournal(userID, kind, action, entryID, loggedBy string) {
+	if p.journalEvents != nil {
+		p.journalEvents.Publish(journalbus.Event{
+			UserID:   userID,
+			Kind:     kind,
+			Action:   action,
+			EntryID:  entryID,
+			LoggedBy: loggedBy,
+		})
 	}
 }
 

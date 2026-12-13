@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/archer-developer/miranda-medical-card/internal/journalbus"
 	"github.com/archer-developer/miranda-medical-card/internal/storage"
 )
 
@@ -152,6 +153,7 @@ func (p *Pipeline) LogSleeps(ctx context.Context, userID, loggedBy string, entri
 				return nil, fmt.Errorf("pipeline: log sleeps: %w", err)
 			}
 			result[i] = LoggedSleep{Sleep: done, Finished: true}
+			p.publishJournal(userID, journalbus.KindSleep, journalbus.ActionUpdated, done.ID, done.LoggedBy)
 		case pl.kind == planDuplicate:
 			result[i] = LoggedSleep{Sleep: pl.row, Duplicate: true}
 		default:
@@ -160,6 +162,7 @@ func (p *Pipeline) LogSleeps(ctx context.Context, userID, loggedBy string, entri
 				return nil, fmt.Errorf("pipeline: log sleeps: %w", err)
 			}
 			result[i] = LoggedSleep{Sleep: added}
+			p.publishJournal(userID, journalbus.KindSleep, journalbus.ActionCreated, added.ID, loggedBy)
 		}
 	}
 	return result, nil
@@ -372,6 +375,7 @@ func (p *Pipeline) FinishSleep(ctx context.Context, userID string, endedAt *time
 	if err != nil {
 		return storage.Sleep{}, fmt.Errorf("pipeline: finish sleep: %w", err)
 	}
+	p.publishJournal(userID, journalbus.KindSleep, journalbus.ActionUpdated, done.ID, done.LoggedBy)
 	return done, nil
 }
 
@@ -456,6 +460,7 @@ func (p *Pipeline) EditLastSleep(ctx context.Context, userID string, edit SleepE
 	if err != nil {
 		return storage.Sleep{}, storage.Sleep{}, fmt.Errorf("pipeline: edit last sleep: %w", err)
 	}
+	p.publishJournal(userID, journalbus.KindSleep, journalbus.ActionUpdated, updated.ID, updated.LoggedBy)
 	return last, updated, nil
 }
 
@@ -471,6 +476,7 @@ func (p *Pipeline) DeleteSleep(ctx context.Context, userID, id string) (bool, er
 	if err := p.sleeps.Remove(ctx, id, userID); err != nil {
 		return false, fmt.Errorf("pipeline: delete sleep: %w", err)
 	}
+	p.publishJournal(userID, journalbus.KindSleep, journalbus.ActionDeleted, id, "")
 	return true, nil
 }
 

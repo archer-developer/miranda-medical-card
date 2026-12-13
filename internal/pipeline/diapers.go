@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/archer-developer/miranda-medical-card/internal/journalbus"
 	"github.com/archer-developer/miranda-medical-card/internal/storage"
 )
 
@@ -84,6 +85,7 @@ func (p *Pipeline) LogDiapers(ctx context.Context, userID, loggedBy string, entr
 			return nil, fmt.Errorf("pipeline: log diapers: %w", err)
 		}
 		result[i] = LoggedDiaper{Diaper: added}
+		p.publishJournal(userID, journalbus.KindDiaper, journalbus.ActionCreated, added.ID, loggedBy)
 	}
 	return result, nil
 }
@@ -150,6 +152,7 @@ func (p *Pipeline) DeleteDiaper(ctx context.Context, userID, id string) (bool, e
 	if err := p.diapers.Remove(ctx, id, userID); err != nil {
 		return false, fmt.Errorf("pipeline: delete diaper: %w", err)
 	}
+	p.publishJournal(userID, journalbus.KindDiaper, journalbus.ActionDeleted, id, "")
 	return true, nil
 }
 

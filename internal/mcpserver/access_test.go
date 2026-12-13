@@ -49,7 +49,7 @@ func newRestrictedHTTPServer(t *testing.T) *httptest.Server {
 		"baby-terminal": terminalTools,
 	}, nil))
 	noop := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
-	ts := httptest.NewServer(httpserver.New(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil), noop, noop,
+	ts := httptest.NewServer(httpserver.New(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil), noop, noop, nil,
 		[]httpserver.Caller{
 			{Name: "default", Token: "miranda-token", Files: true},
 			{Name: "baby-terminal", Token: "terminal-token"},

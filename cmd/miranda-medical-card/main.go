@@ -49,6 +49,7 @@ import (
 	"github.com/archer-developer/miranda-medical-card/internal/extraction"
 	"github.com/archer-developer/miranda-medical-card/internal/filestore"
 	"github.com/archer-developer/miranda-medical-card/internal/httpserver"
+	"github.com/archer-developer/miranda-medical-card/internal/journalbus"
 	"github.com/archer-developer/miranda-medical-card/internal/linkstore"
 	"github.com/archer-developer/miranda-medical-card/internal/mcpserver"
 	"github.com/archer-developer/miranda-medical-card/internal/normalization"
@@ -285,6 +286,14 @@ func run(cfg config.Config, logger *slog.Logger, configDir string) error {
 
 	pl := pipeline.New(ocrProvider, ocrEscalation, extractionProvider, extractionEscalation, embedder, "gemini", cfg.Embedding.Model, files, store, logger, pipeline.NewConfigUserRepository(cfg.Users))
 
+	// Journal-change signals for the baby terminal's BFF
+	// (docs/adr/015-journal-event-sse.md): every successful journal write
+	// publishes here, GET /events streams them to callers with the events
+	// flag. The replay ring survives a BFF reconnect; a card restart resets
+	// the IDs, which consumers treat as "refetch everything".
+	events := journalbus.New(256, 64)
+	pl.SetJournalEventPublisher(events)
+
 	// timelineRepo is shared between TimelineProvider and
 	// SelfReportedEventProvider — both read the same timeline_events table,
 	// just with a different Types filter (see providers.go).
@@ -369,7 +378,7 @@ func run(cfg config.Config, logger *slog.Logger, configDir string) error {
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
 	fileHandler := mcpserver.NewFileDownloadHandler(pl, logger)
 	linkHandler := mcpserver.NewLinkDownloadHandler(links, logger)
-	handler := httpserver.New(mcpHandler, fileHandler, linkHandler, callers)
+	handler := httpserver.New(mcpHandler, fileHandler, linkHandler, httpserver.NewEventsHandler(events), callers)
 	httpServer := &http.Server{
 		Addr:    cfg.HTTPAddr,
 		Handler: handler,
@@ -431,7 +440,7 @@ func buildCallers(tokens []config.AuthTokenConfig, getenv func(string) string) (
 			return nil, nil, fmt.Errorf("main: callers %q and %q have the same token — give each its own", other, t.Name)
 		}
 		owner[value] = t.Name
-		callers = append(callers, httpserver.Caller{Name: t.Name, Token: value, Files: len(t.AllowedTools) == 0})
+		callers = append(callers, httpserver.Caller{Name: t.Name, Token: value, Files: len(t.AllowedTools) == 0, Events: t.Events})
 		access[t.Name] = t.AllowedTools
 	}
 	return callers, access, nil

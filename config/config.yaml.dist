@@ -27,12 +27,17 @@
 # FORBIDDEN_TOOL, and GET /files/{fileId} answers 403. Empty or absent
 # allowed_tools means every tool. Names must be unique ("default" is
 # auth_token_env's), so must token_env; an unknown tool name stops the
-# service at startup. Example: the baby terminal, limited to the journal
-# and card-reading tools, none of which calls an LLM:
+# service at startup. events: true additionally lets the caller subscribe
+# to GET /events, the journal-change SSE stream (docs/adr/015-journal-event-
+# sse.md) — an explicit opt-in for a trusted service (the terminal's BFF),
+# since the stream carries change metadata for every user. Example: the
+# baby terminal, limited to the journal and card-reading tools, none of
+# which calls an LLM:
 # auth:
 #   tokens:
 #     - name: baby-terminal
 #       token_env: MEDICAL_CARD_MCP_TOKEN_BABY_TERMINAL
+#       events: true
 #       allowed_tools:
 #         - medical.log_feeding
 #         - medical.finish_feeding

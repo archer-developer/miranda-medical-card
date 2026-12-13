@@ -22,7 +22,7 @@ func TestNew_FilesRouteRequiresBearerToken(t *testing.T) {
 	linkHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	handler := httpserver.New(mcpHandler, fileHandler, linkHandler, []httpserver.Caller{{Name: "default", Token: "secret-token", Files: true}})
+	handler := httpserver.New(mcpHandler, fileHandler, linkHandler, nil, []httpserver.Caller{{Name: "default", Token: "secret-token", Files: true}})
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 
@@ -63,7 +63,7 @@ func TestNew_LinksRouteDoesNotRequireBearerToken(t *testing.T) {
 	linkHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("linkId=" + r.PathValue("linkId")))
 	})
-	handler := httpserver.New(mcpHandler, fileHandler, linkHandler, []httpserver.Caller{{Name: "default", Token: "secret-token", Files: true}})
+	handler := httpserver.New(mcpHandler, fileHandler, linkHandler, nil, []httpserver.Caller{{Name: "default", Token: "secret-token", Files: true}})
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 
@@ -99,7 +99,7 @@ func TestNew_MCPRouteNamesTheCaller(t *testing.T) {
 		_, _ = w.Write([]byte("caller=" + auth.TokenInfoFromContext(r.Context()).UserID))
 	})
 	noop := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
-	ts := httptest.NewServer(httpserver.New(mcpHandler, noop, noop, []httpserver.Caller{
+	ts := httptest.NewServer(httpserver.New(mcpHandler, noop, noop, nil, []httpserver.Caller{
 		{Name: "default", Token: "miranda-token", Files: true},
 		{Name: "baby-terminal", Token: "terminal-token"},
 	}))
@@ -127,7 +127,7 @@ func TestNew_FilesRouteOnlyForUnrestrictedCallers(t *testing.T) {
 		_, _ = w.Write([]byte("fileId=" + r.PathValue("fileId")))
 	})
 	noop := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
-	ts := httptest.NewServer(httpserver.New(noop, fileHandler, noop, []httpserver.Caller{
+	ts := httptest.NewServer(httpserver.New(noop, fileHandler, noop, nil, []httpserver.Caller{
 		{Name: "default", Token: "miranda-token", Files: true},
 		{Name: "baby-terminal", Token: "terminal-token"},
 	}))

@@ -22,6 +22,12 @@ type Caller struct {
 	// document by id with no per-user check, so only callers with every
 	// tool get it.
 	Files bool
+	// Events lets the caller subscribe to GET /events (the journal-change
+	// SSE stream, docs/adr/015-journal-event-sse.md). Explicit opt-in per
+	// caller (auth.tokens[].events) — the stream carries metadata for
+	// every user, so only a trusted service like the baby terminal's BFF
+	// gets it; the data itself stays behind the MCP tools' userGate.
+	Events bool
 }
 
 // tokenInfoTTL is the expiry stamped on every verified request. The tokens
@@ -66,6 +72,25 @@ func requireFiles(callers []Caller, next http.Handler) http.Handler {
 		info := auth.TokenInfoFromContext(r.Context())
 		if info == nil || !allowed[info.UserID] {
 			http.Error(w, "this token may not download files", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// requireEvents lets through only callers whose Events is set; it must sit
+// inside requireCaller, which puts the caller's name in the context.
+func requireEvents(callers []Caller, next http.Handler) http.Handler {
+	allowed := map[string]bool{}
+	for _, c := range callers {
+		if c.Events {
+			allowed[c.Name] = true
+		}
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		info := auth.TokenInfoFromContext(r.Context())
+		if info == nil || !allowed[info.UserID] {
+			http.Error(w, "this token may not subscribe to events", http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r)

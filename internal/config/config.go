@@ -125,6 +125,11 @@ type AuthTokenConfig struct {
 	// (mcpserver.RestrictTools) — validate() can't, since the tool list
 	// lives in internal/mcpserver, which imports this package.
 	AllowedTools []string `yaml:"allowed_tools"`
+	// Events lets the caller subscribe to GET /events, the journal-change
+	// SSE stream (docs/adr/015-journal-event-sse.md). Explicit opt-in: the
+	// stream carries change metadata for every user, so only a trusted
+	// service (the baby terminal's BFF) should hold it.
+	Events bool `yaml:"events"`
 }
 
 // AuthTokens returns every caller the service accepts: AuthTokenEnv first,

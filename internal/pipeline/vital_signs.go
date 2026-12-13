@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/archer-developer/miranda-medical-card/internal/journalbus"
 	"github.com/archer-developer/miranda-medical-card/internal/normalization"
 	"github.com/archer-developer/miranda-medical-card/internal/storage"
 	"github.com/archer-developer/miranda-medical-card/internal/timeline"
@@ -122,6 +123,7 @@ func (p *Pipeline) LogVitalSigns(ctx context.Context, userID, loggedBy string, e
 		existing = append(existing, v)
 		result[i] = LoggedVitalSign{VitalSign: v}
 		added = true
+		p.publishJournal(userID, journalbus.KindVitalSigns, journalbus.ActionCreated, v.ID, loggedBy)
 	}
 	if added {
 		if err := p.rebuildProfileKeepingNutrition(ctx, userID); err != nil {
@@ -280,6 +282,7 @@ func (p *Pipeline) DeleteVitalSign(ctx context.Context, userID, id string) (bool
 	if err := p.rebuildProfileKeepingNutrition(ctx, userID); err != nil {
 		return false, fmt.Errorf("pipeline: delete vital sign: rebuild profile: %w", err)
 	}
+	p.publishJournal(userID, journalbus.KindVitalSigns, journalbus.ActionDeleted, id, "")
 	return true, nil
 }
 
