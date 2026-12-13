@@ -55,6 +55,19 @@ If a discharge note says "repeat this test in six months," it remembers — and 
 ### 🗣 Logs events by voice, no document needed
 Not everything comes with paperwork. Just say "I started taking vitamin D" or "got my flu shot" and it records it as a standalone event — honestly labeled as something you reported yourself, not something a document confirmed.
 
+### 🍼 Baby journals: feedings, sleep and diapers
+For the youngest family members the card keeps three care journals next to the medical history:
+
+- **Feedings** — breast (which side, how many minutes), bottle (expressed milk or formula, how many ml were offered and eaten), water, and solids (which foods, how many grams, whether it was the first time).
+- **Sleep** — including the sleep that is happening right now: start it when the baby falls asleep, close it when they wake up; night or day, and how many wake-ups there were.
+- **Diapers** — wet, dirty, mixed, or a check that turned out dry, with stool details when they matter.
+
+Entries are plain records, written without an LLM and kept separate from the medical timeline — hundreds of everyday entries never bury the diagnoses and lab results. The totals are computed when you ask: *"how many times did the baby eat today, and how long was the longest night sleep?"* `medical.ask` aggregates by the child's own local day, so "today" means today where the baby lives, not where the server stands.
+
+Parents write into the child's card with an explicit write permission, and every entry remembers who logged it. These same journals are what Miranda reads aloud by voice — one source of truth, no parallel spreadsheets.
+
+For logging at night without voice there is a companion app: [miranda-baby-terminal](https://github.com/archer-developer/miranda-baby-terminal) — an installable phone PWA with one-tap logging, a visual day chart and the child's growth curves. It talks to this card with its own token limited to the journal and read-only card tools it needs, nothing else.
+
 ### 🥗 Nutrition advice that accounts for your diagnoses
 It knows your diagnoses and allergies — and can give dietary advice that actually takes them into account, instead of generic "eat more vegetables" tips.
 
@@ -73,6 +86,9 @@ Health data is the most sensitive thing in the house. Encryption can be turned o
 
 > — What changed after starting statins?
 > — A month after starting (May 14, 2025), liver values were elevated, which is what led to the medication being discontinued on June 20.
+
+> — How did the baby sleep last night?
+> — From 21:40 to 06:15, with two wake-ups — 8 hours 35 minutes of night sleep, the longest stretch this week.
 
 Every answer like this comes with links to the documents it was built from — so you can open the original and check it yourself.
 
