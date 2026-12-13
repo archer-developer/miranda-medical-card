@@ -1,7 +1,8 @@
 # Realtime baby-terminal updates — journal events + SSE (variant A)
 
-**Status:** approved by owner 2026-12-13; Part 1 (this repo) implemented
-2026-12-13 (build + vet + full test suite green); Part 2 (terminal) pending.
+**Status:** approved by owner 2026-12-13; Part 1 (this repo, commit
+`1fe5557`) and Part 2 (terminal, commit `10b7f49`) implemented 2026-12-13,
+both quality gates green. Deploy of both services awaits owner confirmation.
 **Scope of this document:** Part 1 — miranda-medical-card. Part 2
 (miranda-baby-terminal: SSE client + hub + WS + frontend) is executed in that
 repo after this part lands. Deploy of either service is a separate,

@@ -1,12 +1,18 @@
 package pipeline_test
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/archer-developer/miranda-medical-card/internal/httpserver"
 	"github.com/archer-developer/miranda-medical-card/internal/journalbus"
 	"github.com/archer-developer/miranda-medical-card/internal/pipeline"
 	"github.com/archer-developer/miranda-medical-card/internal/storage"
@@ -192,6 +198,79 @@ func TestJournalEvents_VitalSigns(t *testing.T) {
 		UserID: "kid", Kind: journalbus.KindVitalSigns, Action: journalbus.ActionDeleted,
 		EntryID: logged[0].VitalSign.ID,
 	}, rec.events[1])
+}
+
+// TestJournalEvents_SSEEndToEnd wires the production composition — a real
+// Pipeline publishing into a real journalbus, streamed by the real SSE
+// handler — and checks a journal write arrives as a journal_changed frame.
+// The bearer gate around the handler is covered by httpserver's own tests.
+func TestJournalEvents_SSEEndToEnd(t *testing.T) {
+	ctx := context.Background()
+	p, _ := newJournalPipeline(t)
+	bus := journalbus.New(16, 16)
+	p.SetJournalEventPublisher(bus)
+	ts := httptest.NewServer(httpserver.NewEventsHandler(bus))
+	t.Cleanup(ts.Close)
+
+	reqCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, ts.URL, nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	type frame struct{ event, data string }
+	frames := make(chan frame, 8)
+	go func() {
+		br := bufio.NewReader(resp.Body)
+		for {
+			var f frame
+			for {
+				line, err := br.ReadString('\n')
+				if err != nil {
+					close(frames)
+					return
+				}
+				line = strings.TrimRight(line, "\n")
+				if line == "" {
+					break
+				}
+				if strings.HasPrefix(line, "event: ") {
+					f.event = strings.TrimPrefix(line, "event: ")
+				}
+				if strings.HasPrefix(line, "data: ") {
+					f.data = strings.TrimPrefix(line, "data: ")
+				}
+			}
+			if f.event != "" {
+				frames <- f
+			}
+		}
+	}()
+
+	// The handler subscribes asynchronously after flushing the headers;
+	// write until a frame lands to stay independent of that race.
+	var got frame
+	var logged []pipeline.LoggedDiaper
+	for i := 0; i < 50; i++ {
+		logged, err = p.LogDiapers(ctx, "kid", "mom", []pipeline.DiaperEntry{{Type: storage.DiaperTypeWet}})
+		require.NoError(t, err)
+		select {
+		case got = <-frames:
+		case <-time.After(50 * time.Millisecond):
+			continue
+		}
+		break
+	}
+	require.Equal(t, "journal_changed", got.event, "a journal write must reach the SSE stream")
+	var ev journalbus.Event
+	require.NoError(t, json.Unmarshal([]byte(got.data), &ev))
+	require.Equal(t, "kid", ev.UserID)
+	require.Equal(t, journalbus.KindDiaper, ev.Kind)
+	require.Equal(t, journalbus.ActionCreated, ev.Action)
+	require.Equal(t, logged[0].Diaper.ID, ev.EntryID)
 }
 
 func TestJournalEvents_FailedWriteEmitsNothing(t *testing.T) {
