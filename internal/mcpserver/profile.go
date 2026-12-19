@@ -167,6 +167,9 @@ type LabResultSummaryOutput struct {
 	Unit             string  `json:"unit,omitempty"`
 	Date             string  `json:"date,omitempty"`
 	DocumentSource   string  `json:"documentSource,omitempty"`
+	// DocumentID is the source document (omitted for profiles stored before
+	// the field existed, until rebuilt).
+	DocumentID string `json:"documentId,omitempty"`
 	// Groups are the logical groups this result belongs to — one or several
 	// (total cholesterol is both "biochemistry" and "lipid"); never empty,
 	// "other" when the name is not in the dictionary. Derived on every read
@@ -333,7 +336,7 @@ func toProfileOutput(p profile.Profile) ProfileOutput {
 	for i, l := range p.LatestLabResults {
 		out.LatestLabResults[i] = LabResultSummaryOutput{
 			Name: l.IndicatorName, Specimen: l.Specimen, Value: l.Value, QualitativeValue: l.QualitativeValue, Unit: l.Unit,
-			Date: formatOptionalDate(l.TakenAt), DocumentSource: l.DocumentTitle,
+			Date: formatOptionalDate(l.TakenAt), DocumentSource: l.DocumentTitle, DocumentID: l.DocumentID,
 			Groups: labgroups.For(l.IndicatorName, l.Specimen, l.DocumentTitle),
 		}
 	}

@@ -141,6 +141,9 @@ type LabResultSummary struct {
 	Unit             string
 	TakenAt          *time.Time
 	DocumentTitle    string
+	// DocumentID is the source document, so a client can link a result to it
+	// without matching titles. Stored profiles gain it on rebuild.
+	DocumentID string
 }
 
 // VitalSignSummary.DocumentTitle mirrors LabResultSummary.DocumentTitle —
@@ -498,7 +501,7 @@ func (b *Builder) toLabResultSummaries(ctx context.Context, userID string, lates
 		}
 		result = append(result, LabResultSummary{
 			IndicatorName: l.IndicatorName, Specimen: l.Specimen, Value: l.Value, QualitativeValue: l.QualitativeValue,
-			Unit: l.Unit, TakenAt: l.TakenAt, DocumentTitle: title,
+			Unit: l.Unit, TakenAt: l.TakenAt, DocumentTitle: title, DocumentID: l.DocumentID,
 		})
 	}
 	sort.Slice(result, func(i, j int) bool {
