@@ -1,8 +1,16 @@
 # Realtime baby-terminal updates — journal events + SSE (variant A)
 
-**Status:** approved by owner 2026-12-13; Part 1 (this repo, commit
-`1fe5557`) and Part 2 (terminal, commit `10b7f49`) implemented 2026-12-13,
-both quality gates green. Deploy of both services awaits owner confirmation.
+**Status:** EXECUTED — archived 2026-12-13. Approved by owner 2026-12-13;
+Part 1 (this repo, commits `1fe5557` + `90940ae`) and Part 2 (terminal,
+commits `10b7f49` + `b505140` header StatusPill indicator) implemented,
+pushed and deployed the same day with owner confirmation; both quality
+gates green; live checks passed (card /events 200/403 by token, public
+healthz, /ws/state 401 without cookie, no cardstream warnings) and the
+owner confirmed the end-to-end flow works («работает»). Decisions extracted
+to ADR 015. Host changes made at deploy: card auth.yaml terminal token
+gained `events: true` (backup auth.yaml.bak-20261213-events); nginx-proxy
+container's ~/nginx-proxy/conf.d/baby.conf gained the /ws/ Upgrade
+location (backup baby.conf.bak-20261213-ws).
 **Scope of this document:** Part 1 — miranda-medical-card. Part 2
 (miranda-baby-terminal: SSE client + hub + WS + frontend) is executed in that
 repo after this part lands. Deploy of either service is a separate,
