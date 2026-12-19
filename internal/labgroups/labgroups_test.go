@@ -62,6 +62,9 @@ func TestFor(t *testing.T) {
 		{"Средн. сод. гемоглобина в эр-те (MCH)", "", generic, []string{CBC}},
 		{"Гр. в отд.", "Кровь", generic, []string{BloodGroup}},
 		{"Бактерии", "", generic, []string{Urinalysis}},
+		{"Лейкоциты", "Моча", generic, []string{Urinalysis}}, // specimen decides even under a generic title
+		{"Pro-BNP", "Моча", generic, []string{Urinalysis}},   // …for any name
+		{"Лейкоциты", "Кровь", oam, []string{CBC}},           // blood specimen overrules a urine title
 		{"Что-то совсем новое", "", generic, []string{Other}},
 	}
 	for _, tc := range tests {

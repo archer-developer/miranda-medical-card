@@ -68,6 +68,7 @@ var (
 	// Names shared with blood tests: urinalysis only in a urine context.
 	urineAmbiguousName = re(`^(лейкоциты|эритроциты|белок|глюкоза|билирубин|ph|слизь|бактерии|дрожж\w*( кл\w*)?|дрожжевидные клетки|грибы|кристаллы|пат\. ?цил\.?)\b`)
 	urineContext       = re(`моч|\burine\b`)
+	bloodSpecimen      = re(`кров|сыворот|плазм|\bblood\b`)
 
 	cbcName = re(`лейкоцит|эритроцит|^гемоглобин$|^hgb$|гематокрит|^hct$|тромбоцит|^plt$|^wbc$|^rbc$|\bmc(v|h|hc)\b|средн\w* (сод|конц|объем)|rdw|pdw|mpv|p-lcr|тромбокрит|нейтрофил|нейтр п/я|нейтр с/я|лимфоцит|моноцит|эозинофил|базофил|\bnlr\b|^соэ|(микроскопия)`)
 
@@ -99,8 +100,13 @@ func For(name, specimen, documentTitle string) []string {
 	if bloodGroupName.MatchString(n) {
 		return []string{BloodGroup}
 	}
-	inUrine := urineContext.MatchString(n) || urineContext.MatchString(sp) || urineContext.MatchString(title)
-	if urineOnlyName.MatchString(n) || (inUrine && urineAmbiguousName.MatchString(n)) {
+	// The specimen, when the document printed one, is the strongest signal:
+	// "Моча" settles it for any name, "Кровь" overrules a urine-sounding
+	// document title (a combined report). Without it the name, then the
+	// title, decide.
+	urineSpecimen := urineContext.MatchString(sp)
+	inUrine := urineContext.MatchString(n) || urineSpecimen || (!bloodSpecimen.MatchString(sp) && urineContext.MatchString(title))
+	if urineSpecimen || urineOnlyName.MatchString(n) || (inUrine && urineAmbiguousName.MatchString(n)) {
 		return []string{Urinalysis}
 	}
 
