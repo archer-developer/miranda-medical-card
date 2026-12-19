@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/archer-developer/miranda-medical-card/internal/labgroups"
 	"log/slog"
 	"strings"
 	"time"
@@ -166,6 +167,12 @@ type LabResultSummaryOutput struct {
 	Unit             string  `json:"unit,omitempty"`
 	Date             string  `json:"date,omitempty"`
 	DocumentSource   string  `json:"documentSource,omitempty"`
+	// Groups are the logical groups this result belongs to — one or several
+	// (total cholesterol is both "biochemistry" and "lipid"); never empty,
+	// "other" when the name is not in the dictionary. Derived on every read
+	// (internal/labgroups), so dictionary fixes apply to stored profiles
+	// without a rebuild.
+	Groups []string `json:"groups"`
 }
 
 // VitalSignSummaryOutput.DocumentSource mirrors
@@ -327,6 +334,7 @@ func toProfileOutput(p profile.Profile) ProfileOutput {
 		out.LatestLabResults[i] = LabResultSummaryOutput{
 			Name: l.IndicatorName, Specimen: l.Specimen, Value: l.Value, QualitativeValue: l.QualitativeValue, Unit: l.Unit,
 			Date: formatOptionalDate(l.TakenAt), DocumentSource: l.DocumentTitle,
+			Groups: labgroups.For(l.IndicatorName, l.Specimen, l.DocumentTitle),
 		}
 	}
 	for i, v := range p.LatestVitalSigns {
