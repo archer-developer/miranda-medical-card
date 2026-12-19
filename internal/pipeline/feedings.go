@@ -143,7 +143,32 @@ func prepareFeeding(e FeedingEntry, now time.Time) (storage.Feeding, error) {
 	if err := validateFeedingText(f); err != nil {
 		return storage.Feeding{}, err
 	}
+	if f.EndedAt == nil {
+		f.EndedAt = breastEndFromMinutes(f)
+	}
 	return f, nil
+}
+
+// breastEndFromMinutes derives endedAt for a breast feeding logged with
+// durations but no explicit end ("правой грудью 6 минут"): the sides are
+// fed one after another, so the feeding lasts left+right minutes. Without
+// it such an entry stays open (EndedAt nil) and the caller would have to
+// close it with a separate finish_feeding. Returns nil when there is no
+// duration to derive from (non-breast, or minutes not stated). Both sides
+// at their 120-minute maximum sum to 4h, exactly maxFeedingDuration.
+func breastEndFromMinutes(f storage.Feeding) *time.Time {
+	if f.Type != storage.FeedingTypeBreast || (f.LeftMinutes == nil && f.RightMinutes == nil) {
+		return nil
+	}
+	var minutes int
+	if f.LeftMinutes != nil {
+		minutes += *f.LeftMinutes
+	}
+	if f.RightMinutes != nil {
+		minutes += *f.RightMinutes
+	}
+	end := f.StartedAt.Add(time.Duration(minutes) * time.Minute)
+	return &end
 }
 
 // validateFeedingText bounds the free-text fields, shared by LogFeedings

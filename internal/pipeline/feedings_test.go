@@ -37,6 +37,26 @@ func TestLogFeedings_EveryTypeWritesJournalOnly(t *testing.T) {
 	require.Empty(t, timeline, "feedings never reach timeline_events (docs/adr/011-journals.md §1.3)")
 }
 
+// A breast feeding logged with minutes but no endedAt is closed at
+// startedAt + left + right; an explicit endedAt wins; no minutes stays open.
+func TestLogFeedings_BreastEndDerivedFromMinutes(t *testing.T) {
+	ctx := context.Background()
+	p, _ := newJournalPipeline(t)
+	at := time.Now().Add(-6 * time.Hour).Truncate(time.Minute)
+
+	logged, err := p.LogFeedings(ctx, "kid", "mom", []pipeline.FeedingEntry{
+		{Type: storage.FeedingTypeBreast, StartedAt: tp(at), BreastSide: storage.BreastSideRight, RightMinutes: ip(6)},
+		{Type: storage.FeedingTypeBreast, StartedAt: tp(at.Add(time.Hour)), BreastSide: storage.BreastSideBoth, LeftMinutes: ip(10), RightMinutes: ip(12)},
+		{Type: storage.FeedingTypeBreast, StartedAt: tp(at.Add(2 * time.Hour)), BreastSide: storage.BreastSideLeft, LeftMinutes: ip(10), EndedAt: tp(at.Add(2*time.Hour + 15*time.Minute))},
+		{Type: storage.FeedingTypeBreast, StartedAt: tp(at.Add(3 * time.Hour)), BreastSide: storage.BreastSideLeft},
+	})
+	require.NoError(t, err)
+	require.True(t, logged[0].Feeding.EndedAt.Equal(at.Add(6*time.Minute)))
+	require.True(t, logged[1].Feeding.EndedAt.Equal(at.Add(time.Hour+22*time.Minute)))
+	require.True(t, logged[2].Feeding.EndedAt.Equal(at.Add(2*time.Hour+15*time.Minute)), "explicit endedAt wins")
+	require.Nil(t, logged[3].Feeding.EndedAt, "no minutes: stays open")
+}
+
 // TestLogFeedings_UnitRules is docs/adr/011-journals.md §4 rule by rule: a
 // field from another type is an error, never silently dropped.
 func TestLogFeedings_UnitRules(t *testing.T) {

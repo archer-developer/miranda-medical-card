@@ -31,7 +31,9 @@ func registerFeedingTools(server *mcp.Server, pl *pipeline.Pipeline, gate *userG
 			"rightMinutes; expressed_milk/formula → eatenMl/offeredMl (ready formula in ml, never scoops of powder); water → " +
 			"eatenMl; solids → foods[] with eatenG in grams. A field that doesn't belong to the type is rejected. If the user " +
 			"gave an amount in any other unit (\"3 ложки\", \"полбаночки\", \"3 унции\", \"2 мерные ложки\") leave the amount " +
-			"empty and put their words in note — you may ask for ml/grams, but never estimate. Breast milk has no volume. Food " +
+			"empty and put their words in note — you may ask for ml/grams, but never estimate. Breast milk has no volume. For a " +
+			"breast feeding with minutes, endedAt is set by the service (startedAt + left + right minutes) — don't compute it " +
+			"and don't call finish_feeding. Food " +
 			"names: the plain product in the nominative singular (\"кабачок\", not \"пюре из кабачка Gerber\"; the brand goes in " +
 			"note); firstTime=true only if the user says it's the first time. startedAt is the time the user named, not the " +
 			"time of the message. Symptoms or reactions (rash, vomiting, refusing to eat with a fever) are not stored here — " +
