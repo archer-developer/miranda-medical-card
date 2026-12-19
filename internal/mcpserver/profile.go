@@ -124,6 +124,10 @@ type DiagnosisSummaryOutput struct {
 	Name        string `json:"name"`
 	Code        string `json:"code,omitempty"`
 	DiagnosedAt string `json:"diagnosedAt,omitempty"`
+	// DocumentID links the diagnosis to the document it was taken from
+	// (medical.list_documents' documentId). Empty for profiles stored before
+	// the field existed, until their next rebuild.
+	DocumentID string `json:"documentId,omitempty"`
 	// Overdue mirrors normalization.Diagnosis.Overdue — true when this
 	// diagnosis is still "active" but its expected-resolution estimate has
 	// already passed. Always false for a chronic condition or an active
@@ -298,10 +302,10 @@ func toProfileOutput(p profile.Profile) ProfileOutput {
 		LatestVitalSigns:  make([]VitalSignSummaryOutput, len(p.LatestVitalSigns)),
 	}
 	for i, d := range p.ActiveDiagnoses {
-		out.ActiveDiagnoses[i] = DiagnosisSummaryOutput{Name: d.Name, Code: d.Code, DiagnosedAt: formatOptionalDate(d.DiagnosedAt), Overdue: d.Overdue}
+		out.ActiveDiagnoses[i] = DiagnosisSummaryOutput{Name: d.Name, Code: d.Code, DiagnosedAt: formatOptionalDate(d.DiagnosedAt), DocumentID: d.DocumentID, Overdue: d.Overdue}
 	}
 	for i, d := range p.ChronicConditions {
-		out.ChronicConditions[i] = DiagnosisSummaryOutput{Name: d.Name, Code: d.Code, DiagnosedAt: formatOptionalDate(d.DiagnosedAt), Overdue: d.Overdue}
+		out.ChronicConditions[i] = DiagnosisSummaryOutput{Name: d.Name, Code: d.Code, DiagnosedAt: formatOptionalDate(d.DiagnosedAt), DocumentID: d.DocumentID, Overdue: d.Overdue}
 	}
 	for i, m := range p.ActiveMedications {
 		dose := ""

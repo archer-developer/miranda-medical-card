@@ -95,6 +95,10 @@ type DiagnosisSummary struct {
 	Code        string
 	CodeSystem  string
 	DiagnosedAt *time.Time
+	// DocumentID is the document the winning (latest) mention of this
+	// diagnosis came from, so a UI can link back to its source. Profiles
+	// stored before this field existed lack it until their next rebuild.
+	DocumentID string
 	// Overdue mirrors normalization.Diagnosis.Overdue(now) as of this
 	// Profile's RebuiltAt — always false for a chronic condition (see
 	// ChronicConditions) or an active diagnosis with no expected-resolution
@@ -434,7 +438,7 @@ func resolveActiveDiagnoses(diagnoses []normalization.Diagnosis, now time.Time) 
 		}
 		summary := DiagnosisSummary{
 			Name: c.dx.Name, Code: c.dx.Code, CodeSystem: c.dx.CodeSystem, DiagnosedAt: c.dx.DiagnosedAt,
-			Overdue: c.dx.Overdue(now),
+			DocumentID: c.dx.DocumentID, Overdue: c.dx.Overdue(now),
 		}
 		activeList = append(activeList, summary)
 		if c.dx.Status == "chronic" {

@@ -208,10 +208,12 @@ func TestServer_UploadDocumentFetchesFileURI(t *testing.T) {
 	listResult := callTool(t, session, "medical.list_documents", map[string]any{"userId": "alex"})
 	require.False(t, listResult.IsError)
 	listOut := requireContentMirrorsStructured[struct {
-		Documents []struct{ DocumentID string } `json:"documents"`
+		Documents []struct{ DocumentID, FileID string } `json:"documents"`
 	}](t, listResult)
 	require.Len(t, listOut.Documents, 1)
 	require.Equal(t, docOut.DocumentID, listOut.Documents[0].DocumentID)
+	// fileId lets a UI feed medical.download_file straight from the list.
+	require.NotEmpty(t, listOut.Documents[0].FileID)
 }
 
 // TestServer_UploadDocument_ReturnsPlannedActions covers the

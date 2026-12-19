@@ -147,6 +147,8 @@ func TestBuilder_DiagnosisResolver_GroupsByCodeAndSplitsChronic(t *testing.T) {
 	require.Len(t, p.ActiveDiagnoses, 1, "same ICD-10 code across two documents must resolve to one entry, and resolved status must be excluded")
 	require.Equal(t, "Гипертоническая болезнь", p.ActiveDiagnoses[0].Name, "the later (2025-06-01, chronic) mention wins over the earlier (2024-01-01, suspected) one")
 	require.Len(t, p.ChronicConditions, 1)
+	require.Equal(t, "doc2", p.ActiveDiagnoses[0].DocumentID, "the summary links to the document of the winning mention")
+	require.Equal(t, "doc2", p.ChronicConditions[0].DocumentID)
 }
 
 func TestBuilder_DiagnosisResolver_OverdueFlagsPastExpectedResolution(t *testing.T) {

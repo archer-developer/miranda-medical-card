@@ -288,7 +288,11 @@ type ListDocumentsInput struct {
 }
 
 type DocumentListItem struct {
-	DocumentID   string `json:"documentId"`
+	DocumentID string `json:"documentId"`
+	// FileID identifies the original file for medical.download_file, so a UI
+	// can offer a download straight from the list without a get_document
+	// round-trip and without parsing it out of a fileUri.
+	FileID       string `json:"fileId,omitempty"`
 	Title        string `json:"title"`
 	DocumentType string `json:"documentType,omitempty"`
 	DocumentDate string `json:"documentDate,omitempty"`
@@ -315,7 +319,7 @@ func listDocumentsHandler(pl *pipeline.Pipeline, gate *userGate, logger *slog.Lo
 		items := make([]DocumentListItem, len(docs))
 		for i, d := range docs {
 			items[i] = DocumentListItem{
-				DocumentID: d.ID, Title: d.Title, DocumentType: d.DocumentType, UploadedAt: d.UploadedAt.Format("2006-01-02T15:04:05Z07:00"),
+				DocumentID: d.ID, FileID: d.FileID, Title: d.Title, DocumentType: d.DocumentType, UploadedAt: d.UploadedAt.Format("2006-01-02T15:04:05Z07:00"),
 			}
 			if d.DocumentDate != nil {
 				items[i].DocumentDate = d.DocumentDate.Format("2006-01-02")
